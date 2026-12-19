@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.4（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.5（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.2.4"
+local VERSION = "1.2.5"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -2909,9 +2909,11 @@ function Frame:_paint_radar(bb, L)
         local label_size = math.floor(17 * scale)
         local lx, ly = Adsb.ring_label_point(cx, cy, rr)
         local ld = text_dimen(label, label_size, false)
+        -- 数値はリング上ではなく、北東軸に沿ってわずかに
+        -- 内側へ寄せ、外周リングに接しないようにする。
         draw_text_halo(bb, label,
-            lx - math.floor(ld.w / 2) + math.floor(8 * scale),
-            ly - math.floor(ld.h / 2) - math.floor(8 * scale),
+            lx - math.floor(ld.w / 2) - math.floor(14 * scale),
+            ly - math.floor(ld.h / 2) + math.floor(14 * scale),
             label_size, false, DARK_GRAY, false)
     end
     for deg = 0, 330, 30 do
@@ -3266,10 +3268,21 @@ function Frame:_paint_radar_panel(bb, L)
                     or "不明") },
             { "ICAO", selected.hex },
         }
-        local label_w = math.floor(118 * scale)
+        -- ラベル列と値列のX座標を分離する。ラベル列幅は
+        -- ラベルの実寸から求め（固定幅では実機の文字が
+        -- 値へ重なった）、値列はその右から始める。
+        local label_w = 0
         for _, row in ipairs(rows) do
-            draw_text(bb, row[1], x, y, line_size, false,
-                LABEL_GRAY)
+            local lw = text_dimen(row[1], line_size, false).w
+            if lw > label_w then label_w = lw end
+        end
+        label_w = label_w + math.floor(18 * scale)
+        local max_label_w = w - math.floor(150 * scale)
+        if label_w > max_label_w then label_w = max_label_w end
+        for _, row in ipairs(rows) do
+            draw_cell(bb, row[1], x, y,
+                label_w - math.floor(12 * scale),
+                line_size, false, LABEL_GRAY)
             draw_cell(bb, row[2], x + label_w, y,
                 w - label_w, line_size, false, BLACK)
             y = y + math.floor(32 * scale)
@@ -3832,9 +3845,11 @@ function Frame:_paint_flight(bb, L)
     local route_y = spark_y + spark_h + math.floor(64 * scale)
     draw_text(bb, "推定経路（adsbdb）", rx, route_y,
         math.floor(20 * scale), true, BLACK)
-    route_y = route_y + math.floor(42 * scale)
+    route_y = route_y + math.floor(46 * scale)
     local state = self.route_state
     local route_size = math.floor(18 * scale)
+    -- 推定経路ブロックの行間はわずかに広げ、詰まり感をなくす。
+    local route_line_h = math.floor(44 * scale)
     local function route_line(text)
         -- 収まらない場合は字を小さくし、それでも収まらなければ
         -- 折り返す。省略記号は使わない。
@@ -3843,12 +3858,12 @@ function Frame:_paint_flight(bb, L)
                     false, rw, 3)) do
                 draw_text(bb, line, rx, route_y, route_size,
                     false, BLACK)
-                route_y = route_y + math.floor(38 * scale)
+                route_y = route_y + route_line_h
             end
         else
             draw_cell(bb, text, rx, route_y, rw, route_size,
                 false, BLACK)
-            route_y = route_y + math.floor(38 * scale)
+            route_y = route_y + route_line_h
         end
     end
     if not Route.usable_callsign(ac.callsign) then
@@ -3872,12 +3887,12 @@ function Frame:_paint_flight(bb, L)
     end
     -- 免責注記は小さく、行間を空け、下のアクション行や枠に
     -- 接しない位置に置く。
-    route_y = route_y + math.floor(14 * scale)
+    route_y = route_y + math.floor(18 * scale)
     local note_size = math.floor(14 * scale)
     draw_cell(bb,
         "コールサインからの推定であり、実際の飛行と",
         rx, route_y, rw, note_size, false, DARK_GRAY)
-    route_y = route_y + math.floor(26 * scale)
+    route_y = route_y + math.floor(30 * scale)
     draw_cell(bb, "異なる場合がある。",
         rx, route_y, rw, note_size, false, DARK_GRAY)
 
@@ -4320,17 +4335,22 @@ function Frame:_airport_flight_tap(flight)
             end
         end
     end
-    local function time_line(label, scheduled, estimated, actual)
+    -- 異常時刻ガード（定刻から±6時間以上乖離した推定・実績は
+    -- 無視する）は要約でも一覧と同じ基準で適用する。
+    local function time_line(label, direction, scheduled,
+            estimated, actual)
         local parts = {}
         if scheduled then
             parts[#parts + 1] = "予定 "
                 .. (AirLabs.time_hhmm(scheduled) or scheduled)
         end
-        if estimated then
+        if estimated and AirLabs.stage_time_ok(
+                flight, direction, "estimated") then
             parts[#parts + 1] = "推定 "
                 .. (AirLabs.time_hhmm(estimated) or estimated)
         end
-        if actual then
+        if actual and AirLabs.stage_time_ok(
+                flight, direction, "actual") then
             parts[#parts + 1] = "実績 "
                 .. (AirLabs.time_hhmm(actual) or actual)
         end
@@ -4353,10 +4373,10 @@ function Frame:_airport_flight_tap(flight)
         .. (flight.delay_min and flight.delay_min > 0
             and string.format("（遅延 +%d分）",
                 math.floor(flight.delay_min)) or "")
-    local dep_line = time_line("出発", flight.dep_time,
+    local dep_line = time_line("出発", "dep", flight.dep_time,
         flight.dep_estimated, flight.dep_actual)
     if dep_line then lines[#lines + 1] = dep_line end
-    local arr_line = time_line("到着", flight.arr_time,
+    local arr_line = time_line("到着", "arr", flight.arr_time,
         flight.arr_estimated, flight.arr_actual)
     if arr_line then lines[#lines + 1] = arr_line end
     if flight.dep_terminal or flight.dep_gate then
@@ -4641,8 +4661,8 @@ function Frame:_paint_airport(bb, L)
         }
         note_lines[#note_lines + 1] = {
             text = api_off
-                and "設定→取得・電源で「AirLabs API を使う」"
-                    .. "をONにすると発着表になる。"
+                and "設定で「AirLabs API を使う」をONにすると"
+                    .. "発着表になる。"
                 or "airlabs.coで無料キーを取得し、"
                     .. "koreader/settings/adsbradar/"
                     .. "airlabs_key.txt へ置くと発着表になる。",
@@ -4660,22 +4680,27 @@ function Frame:_paint_airport(bb, L)
             bold = false, color = DARK_GRAY,
         }
     end
-    local note_line_h = math.floor(26 * scale)
+    -- 行間は文字の実寸から求める（固定値では実機の文字高が
+    -- 行間を超え、最下行が下部タブの上枠線へ重なった）。
+    local note_size = math.floor(16 * scale)
+    local note_text_h = text_dimen("あ", note_size, false).h
+    local note_line_h = math.max(math.floor(26 * scale),
+        note_text_h + math.floor(8 * scale))
     local notes_h = #note_lines * note_line_h
-        + math.floor(8 * scale)
+        + math.floor(10 * scale)
     -- 下部タブの上枠線と重ならないよう、注意書き全体を
-    -- タブの上へ余白を空けて置く。
+    -- タブの上へ十分な余白を空けて置く。
     local notes_top = L.content_h - notes_h
-        - math.floor(20 * scale)
+        - math.floor(24 * scale)
     local function draw_notes()
         if #note_lines == 0 then return end
         bb:paintRect(L.margin, notes_top,
             L.w - 2 * L.margin, 1, GRAY)
-        local note_y = notes_top + math.floor(6 * scale)
+        local note_y = notes_top + math.floor(8 * scale)
         for _, line in ipairs(note_lines) do
-            draw_fit(bb, line.text, L.margin, note_y,
+            draw_cell(bb, line.text, L.margin, note_y,
                 L.w - 2 * L.margin,
-                math.floor(16 * scale), line.bold, line.color)
+                note_size, line.bold, line.color)
             note_y = note_y + note_line_h
         end
     end
@@ -4699,8 +4724,7 @@ function Frame:_paint_airport(bb, L)
             { label = "便名", frac = 0.20 },
             { label = "出発地", frac = 0.24 },
             { label = "状態", frac = 0.18 },
-            { label = "ターミナル・ゲート・手荷物",
-                frac = 0.18 },
+            { label = "T・G・手荷物", frac = 0.18 },
         }
     else
         columns = {
@@ -4708,7 +4732,7 @@ function Frame:_paint_airport(bb, L)
             { label = "便名", frac = 0.20 },
             { label = "行先", frac = 0.24 },
             { label = "状態", frac = 0.18 },
-            { label = "ターミナル・ゲート", frac = 0.18 },
+            { label = "T・ゲート", frac = 0.18 },
         }
     end
     local table_x = L.margin
@@ -5431,7 +5455,9 @@ function Frame:_settings_rows()
             UIManager:setDirty(self, "full")
         end)
     end
-    -- 取得・電源の章は次のページから始める（2026-12-19実機確認）。
+    -- 設定は3ページ構成とする（1/3空域・表示、2/3取得・電源、
+    -- 3/3地図・キャッシュ・情報）。項目過多による文字の
+    -- 縮小を避けるため、章ごとに改ページする。
     section("取得・電源", true)
     row("　取得間隔（常時給電）",
         st:get("interval_mains") .. "秒", function()
@@ -5508,7 +5534,7 @@ function Frame:_settings_rows()
             self:_schedule_airport_auto()
             UIManager:setDirty(self, "full")
         end)
-    section("地図・キャッシュ")
+    section("地図・キャッシュ", true)
     if self.map_update then
         local mu = self.map_update
         local current = mu.tiles[math.min(mu.index + 1,
@@ -5550,8 +5576,7 @@ function Frame:_settings_rows()
             self.cache_page = 1
             UIManager:setDirty(self, "full")
         end)
-    -- 「情報」の章はキャッシュ合計の直後、同一ページへ続ける
-    -- （ページを跨がない。収まらない場合は描画側で行高を詰める）。
+    -- 「情報」の章は3ページ目でキャッシュ合計の直後へ続ける。
     section("情報")
     row("　アップデートを確認", "v" .. VERSION, function()
         self:_check_update()
@@ -5568,23 +5593,27 @@ end
 -- 配色は従来どおりとし、見出し・ラベル・値の垂直位置と
 -- 右端値の整列だけを揃える。ラベルは値と重ならない幅へ
 -- 字を小さくして全文を描き、省略記号は使わない。
+-- row_hは一律の高さ、または行ごとの高さの表
+-- （長い右寄せ値の行だけ垂直余白を増やす場合）。
 function Frame:_paint_setting_rows(bb, L, rows, y, row_h,
         text_size, section_size)
     local scale = L.scale
-    local gap = math.floor((row_h >= math.floor(54 * scale)
-        and 8 or 6) * scale)
-    local content_h = row_h - gap
-    local function centered_y(size, bold)
-        local h = text_dimen("あ", size, bold).h
-        return y + math.max(0,
-            math.floor((content_h - h) / 2))
-    end
     local left_x = L.margin + math.floor(16 * scale)
     local right_edge = L.w - L.margin
         - math.floor(16 * scale)
-    for _, row in ipairs(rows) do
+    for index, row in ipairs(rows) do
+        local rh = type(row_h) == "table" and row_h[index]
+            or row_h
+        local gap = math.floor((rh >= math.floor(54 * scale)
+            and 8 or 6) * scale)
+        local content_h = rh - gap
+        local function centered_y(size, bold)
+            local h = text_dimen("あ", size, bold).h
+            return y + math.max(0,
+                math.floor((content_h - h) / 2))
+        end
         -- 箱で囲わず下線のみ。文字は下線より十分上に置く。
-        local underline_y = y + row_h - gap
+        local underline_y = y + rh - gap
         if row.section then
             draw_text(bb, row.section, L.margin,
                 centered_y(section_size, true),
@@ -5594,7 +5623,7 @@ function Frame:_paint_setting_rows(bb, L, rows, y, row_h,
         else
             local rect = {
                 x = L.margin, y = y,
-                w = L.w - 2 * L.margin, h = row_h,
+                w = L.w - 2 * L.margin, h = rh,
             }
             if row.action then
                 self:_add_button(rect, row.action)
@@ -5614,10 +5643,12 @@ function Frame:_paint_setting_rows(bb, L, rows, y, row_h,
                     text_size, false, label_color)
                 -- 左端が暗く右端が明るいスライダー状のバー。
                 -- 左側タップで暗く、右側タップで明るくする。
+                -- 「-」「+」とバーの左右余白を広げ、ラベルや
+                -- 現在値と近づきすぎないようにする（誤タップ防止）。
                 local bar_left = L.margin
-                    + math.floor(220 * scale)
+                    + math.floor(272 * scale)
                 local bar_right = value_x
-                    - math.floor(52 * scale)
+                    - math.floor(84 * scale)
                 local bar_w = math.max(
                     math.floor(80 * scale), bar_right - bar_left)
                 local bar_h = math.max(10,
@@ -5627,10 +5658,10 @@ function Frame:_paint_setting_rows(bb, L, rows, y, row_h,
                 local sign_size = text_size
                 local sign_y = centered_y(sign_size, true)
                 draw_text_centered(bb, "-",
-                    bar_left - math.floor(24 * scale),
+                    bar_left - math.floor(40 * scale),
                     sign_y, sign_size, true, label_color)
                 draw_text_centered(bb, "+",
-                    bar_left + bar_w + math.floor(24 * scale),
+                    bar_left + bar_w + math.floor(40 * scale),
                     sign_y, sign_size, true, label_color)
                 local border = fl and GRAY or LIGHT_GRAY
                 bb:paintRect(bar_left, bar_y, bar_w, 2, border)
@@ -5664,7 +5695,7 @@ function Frame:_paint_setting_rows(bb, L, rows, y, row_h,
             bb:paintRect(L.margin, underline_y,
                 L.w - 2 * L.margin, 1, LIGHT_GRAY)
         end
-        y = y + row_h
+        y = y + rh
     end
     return y
 end
@@ -5674,20 +5705,22 @@ function Frame:_paint_settings(bb, L)
     y0 = self:_paint_notice(bb, L, y0)
     local scale = L.scale
     local rows = self:_settings_rows()
-    -- ページ分割：取得・電源の章は新しいページから始める。
-    -- 「情報」の章はキャッシュ合計の直後・同一ページへ続ける
-    -- ため改ページせず、行数が多いページは行高と文字を詰めて
-    -- 同一ページに収める（切り詰めや重なりはしない）。
+    -- ページ分割：3ページ構成（1/3空域・表示、2/3取得・電源、
+    -- 3/3地図・キャッシュ・情報）。章の改ページ指定で分ける。
+    -- フォントサイズは全ページで1ページ目基準に統一し、
+    -- 項目過多による文字の縮小はしない。
     -- ページ送りの上端から余白を空けた範囲へ収める。
     -- ページ送りの高さは設定系で56px相当に統一する。
     local pager_h = math.floor(56 * scale)
     local pager_y = L.content_h - pager_h
         - math.floor(16 * scale)
     local avail_h = pager_y - math.floor(12 * scale) - y0
-    local max_row_h = math.floor(60 * scale)
-    -- 明るさ行の追加後も2ページ目（19行）が通知表示時まで
-    -- 同一ページに収まるよう、最小行高は38px相当とする。
-    local min_row_h = math.floor(38 * scale)
+    local base_row_h = math.floor(60 * scale)
+    -- 小さい画面向けの退避用。章のまとまりがこの行高でも
+    -- 収まらない場合だけ分割する（PW3横置きでは分割しない）。
+    local min_row_h = math.floor(48 * scale)
+    local text_size = math.floor(19 * scale)
+    local section_size = math.floor(18 * scale)
     -- まず改ページ指定だけで章のまとまりへ分ける。
     local segments = { {} }
     for _, row in ipairs(rows) do
@@ -5726,18 +5759,31 @@ function Frame:_paint_settings(bb, L)
         self.settings_page = pages
     end
     local page_rows = pages_list[self.settings_page]
-    -- 行高はページの行数から決める（通常60px相当、多い
-    -- ページでは詰める）。文字も行高に応じて小さくし、
-    -- 下線と重ならないようにする。
-    local row_h = math.min(max_row_h,
-        math.floor(avail_h / math.max(1, #page_rows)))
-    local compact = row_h < math.floor(54 * scale)
-    local very_compact = row_h < math.floor(44 * scale)
-    local text_size = math.floor(
-        (very_compact and 15 or compact and 16 or 19) * scale)
-    local section_size = math.floor(
-        (very_compact and 14 or compact and 15 or 18) * scale)
-    self:_paint_setting_rows(bb, L, page_rows, y0, row_h,
+    -- 行高は通常60px相当とし、「自動（充電で切替）」や
+    -- 「279件（2026-12-19生成）」など長い右寄せ値の行だけ
+    -- 垂直余白を少し増やす。通知表示などで全体が収まらない
+    -- 場合は行高だけを均等に詰め、文字は小さくしない。
+    local row_heights = {}
+    local total_h = 0
+    for i, row in ipairs(page_rows) do
+        local h = base_row_h
+        if not row.section and row.value
+                and text_dimen(row.value, text_size, true).w
+                    > math.floor(180 * scale) then
+            h = h + math.floor(10 * scale)
+        end
+        row_heights[i] = h
+        total_h = total_h + h
+    end
+    if total_h > avail_h and #page_rows > 0 then
+        local shrink = math.ceil(
+            (total_h - avail_h) / #page_rows)
+        for i = 1, #row_heights do
+            row_heights[i] = math.max(min_row_h,
+                row_heights[i] - shrink)
+        end
+    end
+    self:_paint_setting_rows(bb, L, page_rows, y0, row_heights,
         text_size, section_size)
     if pages > 1 then
         self:_paint_pager(bb, L, self.settings_page, pages,

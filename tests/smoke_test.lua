@@ -707,6 +707,17 @@ do
         ring_label ~= nil and ring_label.x > 544
         and ring_label.y < 560,
         ring_label and (ring_label.x .. "," .. ring_label.y))
+    -- レンジ数値はリングに接せず、軸に沿って内側にある。
+    -- 中心（544,560）、15kmリング半径210px。
+    local ring_cx = ring_label.x
+        + math.floor(#ring_label.text * ring_label.size * 0.2)
+    local ring_cy = ring_label.y
+        + math.floor(ring_label.size / 2)
+    local ring_dist = math.sqrt((ring_cx - 544) ^ 2
+        + (ring_cy - 560) ^ 2)
+    check("range label inside ring",
+        ring_dist < 210 - 8 and ring_dist > 210 - 60,
+        ring_dist)
     local active_fill, active_text = false, false
     for _, r in ipairs(radar_bb.rect_list) do
         if r.color == 0 and r.w == 156 and r.h == 64
@@ -738,6 +749,22 @@ do
         and drawn_exact("ICAO") ~= nil
         and drawn_exact("abc123") ~= nil
         and drawn_exact("もう一度タップで便詳細") ~= nil)
+    -- ラベル列と値列のX座標が分離され、重ならないこと。
+    local function mock_text_w(d)
+        return math.floor(#d.text * d.size * 0.4)
+    end
+    local sel_label = drawn_exact("距離・方位")
+    local sel_value = nil
+    for _, d in ipairs(drawn_texts) do
+        if d.text:match("^14%.0 km /") then sel_value = d end
+    end
+    check("selected label value columns separated",
+        sel_label ~= nil and sel_value ~= nil
+        and sel_value.x
+            >= sel_label.x + mock_text_w(sel_label) + 10
+        and sel_value.y == sel_label.y,
+        tostring(sel_label and sel_label.x) .. "/"
+            .. tostring(sel_value and sel_value.x))
     -- 選択記号は二重円で、非選択より多くの黒矩形を描く。
     local L = frame:_layout()
     local sel_bb, plain_bb = make_bb(), make_bb()
@@ -778,6 +805,46 @@ do
         and drawn_exact("6000ft") ~= nil
         and drawn_exact("250kt") ~= nil
         and drawn_exact("260kt") ~= nil)
+    -- 密集エリア（同一地点付近に6機）でも候補探索で全ラベルが
+    -- 重ならずに置かれ、オフセット分には引き出し線が付く。
+    frame.aircraft = {}
+    for i = 1, 6 do
+        frame.aircraft[i] = {
+            hex = "dense" .. i, callsign = "DENSE" .. i,
+            lat = 35.0, lon = 139.0,
+            x_km = 10 + i * 0.3, y_km = 10,
+            alt_ft = 4000 + i * 500, gs_kt = 240 + i,
+            dist_km = 14 + i, freshness = "fresh",
+            ground = false, track_deg = 90,
+        }
+    end
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local dense_rects, dense_leaders = {}, 0
+    for _, rect in pairs(frame.label_rects or {}) do
+        dense_rects[#dense_rects + 1] = rect
+        if rect.leader then
+            dense_leaders = dense_leaders + 1
+        end
+    end
+    local dense_overlap = false
+    for i = 1, #dense_rects do
+        for j = i + 1, #dense_rects do
+            local a, b = dense_rects[i], dense_rects[j]
+            if a.x < b.x + b.w and b.x < a.x + a.w
+                    and a.y < b.y + b.h
+                    and b.y < a.y + a.h then
+                dense_overlap = true
+            end
+        end
+    end
+    check("dense labels all placed with leaders",
+        #dense_rects == 6 and dense_leaders >= 4
+        and not dense_overlap
+        and drawn_exact("DENSE1") ~= nil
+        and drawn_exact("DENSE6") ~= nil,
+        #dense_rects .. " placed, "
+            .. dense_leaders .. " leaders")
     frame.aircraft = { frame.aircraft[1] }
     frame.aircraft[1].hex = "abc123"
     frame.aircraft[1].callsign = "TEST1"
@@ -797,41 +864,110 @@ check("corrupt warning restored after expiry",
     frame.notice)
 frame.profiles_corrupt = false
 frame:_set_notice(nil)
--- 設定：取得・電源の章が新しいページから始まり、「情報」の
--- 章はキャッシュ合計の直後・同一ページへ続くこと。
+-- 設定：3ページ構成（1/3空域・表示、2/3取得・電源、
+-- 3/3地図・キャッシュ・情報）であり、全ページで項目行と
+-- セクション見出しのフォントサイズが統一されること。
 frame.screen_id = "settings"
 frame.settings_page = 1
 drawn_texts = {}
 frame:paintTo(make_bb(), 0, 0)
-check("info not on settings page 1",
-    drawn_exact("情報") == nil)
-check("fetch/power not on settings page 1",
-    drawn_exact("取得・電源") == nil)
+check("settings page 1 of 3 contents",
+    drawn_exact("1 / 3") ~= nil
+    and drawn_exact("空域") ~= nil
+    and drawn_exact("表示") ~= nil
+    and drawn_exact("　プロファイル一覧・追加・編集") ~= nil
+    and drawn_exact("　レンジ変更を既定値へ書き戻す") ~= nil
+    and drawn_exact("　ダークモード") ~= nil
+    and drawn_exact("　ラベル最大数") ~= nil
+    and drawn_exact("　地上機を表示") ~= nil
+    and drawn_exact("　単位") ~= nil
+    and drawn_exact("　　海岸線・水域") ~= nil
+    and drawn_exact("　　行政界") ~= nil
+    and drawn_exact("　　道路") ~= nil
+    and drawn_exact("　　鉄道") ~= nil
+    and drawn_exact("　　河川") ~= nil
+    and drawn_exact("取得・電源") == nil
+    and drawn_exact("地図・キャッシュ") == nil
+    and drawn_exact("情報") == nil)
+local page1_label_size = drawn_exact("　ダークモード").size
+local page1_section_size = drawn_exact("空域").size
 frame.settings_page = 2
 drawn_texts = {}
 frame:paintTo(make_bb(), 0, 0)
-check("fetch/power starts later page",
-    drawn_exact("取得・電源") ~= nil)
--- キャッシュ合計と「情報」の章見出しが同一ページに描かれ、
--- 情報はキャッシュ合計より下、ページ送り（上端920）とは
--- 重ならない。設定は2ページ構成である。
+check("settings page 2 of 3 contents",
+    drawn_exact("2 / 3") ~= nil
+    and drawn_exact("取得・電源") ~= nil
+    and drawn_exact("　取得間隔（常時給電）") ~= nil
+    and drawn_exact("　取得間隔（電池）") ~= nil
+    and drawn_exact("　電源モード") ~= nil
+    and drawn_exact("　明るさ") ~= nil
+    and drawn_exact("　AirLabs API を使う") ~= nil
+    and drawn_exact("　　AirLabsキー") ~= nil
+    and drawn_exact("　　コードシェア便を集約") ~= nil
+    and drawn_exact("　　10分以上前の過去便を非表示") ~= nil
+    and drawn_exact("　空港発着の自動更新（10分ごと）") ~= nil
+    and drawn_exact("空域") == nil
+    and drawn_exact("地図・キャッシュ") == nil
+    and drawn_exact("情報") == nil
+    and drawn_exact("　キャッシュ合計") == nil)
+-- 長い右寄せ値（自動（充電で切替））の行は、通常行より
+-- 垂直余白が大きい（行の高さで確かめる）。
+local function row_button_h(label)
+    local d = drawn_exact(label)
+    if not d then return nil end
+    for _, b in ipairs(frame.buttons) do
+        if d.y >= b.rect.y and d.y < b.rect.y + b.rect.h
+                and b.rect.w > 1000 then
+            return b.rect.h
+        end
+    end
+    return nil
+end
+check("settings long value row taller",
+    drawn_exact("自動（充電で切替）") ~= nil
+    and row_button_h("　電源モード") == 70
+    and row_button_h("　取得間隔（常時給電）") == 60,
+    tostring(row_button_h("　電源モード")) .. "/"
+        .. tostring(row_button_h("　取得間隔（常時給電）")))
+local page2_label_size = drawn_exact("　明るさ").size
+local page2_section_size = drawn_exact("取得・電源").size
+frame.settings_page = 3
+drawn_texts = {}
+frame:paintTo(make_bb(), 0, 0)
 local cache_label = drawn_exact("　キャッシュ合計")
 local info_section = drawn_exact("情報")
 local info_row = drawn_exact("　出典・利用条件")
-check("info section after cache total same page",
-    cache_label ~= nil and info_section ~= nil
-    and info_row ~= nil
+check("settings page 3 of 3 contents",
+    drawn_exact("3 / 3") ~= nil
+    and drawn_exact("地図・キャッシュ") ~= nil
+    and drawn_exact("　現在の空域の地図を更新") ~= nil
+    and drawn_exact("　全空域の地図を更新") ~= nil
+    and drawn_exact("　空港・滑走路オーバーレイ") ~= nil
+    and drawn_exact("　　空港データ（タップで再読込）") ~= nil
+    and cache_label ~= nil
+    and info_section ~= nil
     and drawn_exact("　アップデートを確認") ~= nil
+    and info_row ~= nil
+    and drawn_exact("空域") == nil
+    and drawn_exact("取得・電源") == nil
     and cache_label.y < info_section.y
     and info_section.y < info_row.y
-    and info_row.y + 16 <= 920 - 12
-    and drawn_exact("2 / 2") ~= nil
-    and drawn_exact("　バージョン・出典・利用条件") == nil,
+    and info_row.y + info_row.size <= 920 - 12,
     tostring(cache_label and cache_label.y) .. "/"
         .. tostring(info_section and info_section.y))
+check("settings font sizes uniform across pages",
+    page1_label_size == 19
+    and page2_label_size == page1_label_size
+    and drawn_exact("　キャッシュ合計").size
+        == page1_label_size
+    and page1_section_size == 18
+    and page2_section_size == page1_section_size
+    and drawn_exact("地図・キャッシュ").size
+        == page1_section_size,
+    page1_label_size .. "/" .. page2_label_size)
 
 -- 設定行の右端値整列、ページ送りの高さ統一、明るさ行、
--- 出典・利用条件の折り返しと重なり解消（v1.2.4）。
+-- 出典・利用条件の折り返しと重なり解消（v1.2.4／v1.2.5）。
 do
     local function mock_w(d)
         return math.floor(#d.text * d.size * 0.4)
@@ -853,7 +989,7 @@ do
     for _, d in ipairs(drawn_texts) do
         if (d.text == "ON" or d.text == "OFF"
                 or d.text == "開く" or d.text == "実行"
-                or d.text == "v1.2.4") and d.y < 920 then
+                or d.text == "v1.2.5") and d.y < 920 then
             seen = seen + 1
             if d.x + mock_w(d) ~= 1396 then aligned = false end
         end
@@ -893,10 +1029,33 @@ do
         }
     end
     drawn_texts = {}
-    frame:paintTo(make_bb(), 0, 0)
+    local bright_bb = make_bb()
+    frame:paintTo(bright_bb, 0, 0)
     local blabel = drawn_exact("　明るさ")
     check("brightness percent shown",
         blabel ~= nil and drawn_exact("50%") ~= nil)
+    -- 「-」「+」とバーの左右余白が広く、ラベル・現在値と
+    -- 近づきすぎないこと（誤タップ防止）。
+    local minus = drawn_exact("-")
+    local plus = drawn_exact("+")
+    local percent = drawn_exact("50%")
+    local bar_rect = nil
+    for _, r in ipairs(bright_bb.rect_list) do
+        if r.h == 2 and r.w > 400 and minus
+                and math.abs(r.y - minus.y) < 40 then
+            bar_rect = r
+        end
+    end
+    check("brightness slider side margins wide",
+        minus ~= nil and plus ~= nil and percent ~= nil
+        and bar_rect ~= nil
+        and bar_rect.x - (minus.x + mock_w(minus)) >= 24
+        and plus.x - (bar_rect.x + bar_rect.w) >= 24
+        and percent.x - (plus.x + mock_w(plus)) >= 24
+        and minus.x - (blabel.x + mock_w(blabel)) >= 40,
+        tostring(bar_rect and bar_rect.x) .. "/"
+            .. tostring(minus and minus.x) .. "/"
+            .. tostring(plus and plus.x))
     frame:onTap({ pos = { x = 1200, y = blabel.y + 2 } })
     check("brightness right tap brightens",
         fl.intensity == 14, fl.intensity)
@@ -1144,6 +1303,14 @@ do
     check("route long name wraps without ellipsis",
         route_lines >= 2 and route_ellipsis == 0,
         route_lines)
+    -- 推定経路ブロックの行間が広げられていること。
+    local airline_line = drawn_exact("Test Air")
+    local origin_line = drawn_exact("出発：PVG 上海浦東")
+    check("route block line spacing widened",
+        airline_line ~= nil and origin_line ~= nil
+        and origin_line.y - airline_line.y >= 44,
+        tostring(airline_line and airline_line.y) .. "/"
+            .. tostring(origin_line and origin_line.y))
 end
 
 -- 信号消失：機体が居なくても最終既知と履歴を表示する。
@@ -1822,7 +1989,7 @@ do
         and drawn_exact("便名") ~= nil
         and drawn_exact("出発地") ~= nil
         and drawn_exact("状態") ~= nil
-        and drawn_exact("ターミナル・ゲート・手荷物") ~= nil
+        and drawn_exact("T・G・手荷物") ~= nil
         and drawn_exact("時刻").y < text_seen("JL456").y)
     -- 出典・取得時刻・照会回数は「更新」ボタン左横の上部にあり、
     -- 画面下部には残らない。
@@ -1881,7 +2048,7 @@ do
         and text_seen("T1 / G12").fgcolor == 0)
     check("airport airlabs departure header",
         drawn_exact("行先") ~= nil
-        and drawn_exact("ターミナル・ゲート") ~= nil
+        and drawn_exact("T・ゲート") ~= nil
         and drawn_exact("行先").y < text_seen("NH123").y)
     local dep_button = nil
     for _, b in ipairs(frame.buttons) do
@@ -1961,6 +2128,14 @@ do
         text_seen("推定表示（API利用OFF）") ~= nil
         and text_seen("APIキー未設定") == nil
         and text_seen("AirLabs API を使う") ~= nil)
+    -- 下部注記は下部タブ（y=1000）の上枠線から離れている。
+    local api_off_note = text_seen("発着表になる")
+    local api_off_head = text_seen("推定表示（API利用OFF）")
+    check("airport api off footer clears tabs",
+        api_off_note ~= nil and api_off_head ~= nil
+        and api_off_head.y < api_off_note.y
+        and api_off_note.y + api_off_note.size <= 1000 - 24,
+        api_off_note and api_off_note.y)
     api_row().action()
     check("settings airlabs api toggle back on",
         api_row().value == "ON"

@@ -177,32 +177,68 @@ function AirLabs.local_utc_offset(now)
     return offset
 end
 
+-- 異常な推定／実績時刻のガード閾値。定刻からこの秒数以上
+-- （±6時間以上）乖離した推定・実績は、日付ズレ等の異常値と
+-- みなして無視し、定刻へフォールバックする。実効時刻・遅延
+-- 表示・時刻併記のすべてに適用し、ガードに掛かった推定では
+-- 遅延バッジを出さない。
+AirLabs.MAX_TIME_DEVIATION_S = 6 * 3600
+
+-- 段階の時刻をUnix秒へ変換する。*_utc項目を優先し、無ければ
+-- 現地時刻項目をutc_offset（省略時は端末のずれ）で解釈する。
+local function stage_epoch(flight, field, utc_offset)
+    local epoch = AirLabs.epoch_utc(flight[field .. "_utc"])
+    if epoch then return epoch end
+    epoch = AirLabs.epoch_utc(flight[field])
+    if epoch then
+        local offset = utc_offset
+        if offset == nil then
+            offset = AirLabs.local_utc_offset()
+        end
+        return epoch - offset
+    end
+    return nil
+end
+
+local function direction_prefix(direction)
+    return direction == "arr" and "arr" or "dep"
+end
+
+-- 推定／実績（kindは"actual"／"estimated"）がガードを
+-- 通過するか。定刻が解釈できない場合や対象時刻自体が
+-- 解釈できない場合は、判定材料が無いため通過させる。
+function AirLabs.stage_time_ok(flight, direction, kind,
+        utc_offset)
+    if type(flight) ~= "table" then return false end
+    local prefix = direction_prefix(direction)
+    local epoch = stage_epoch(
+        flight, prefix .. "_" .. kind, utc_offset)
+    if not epoch then return true end
+    local scheduled = stage_epoch(
+        flight, prefix .. "_time", utc_offset)
+    if not scheduled then return true end
+    return math.abs(epoch - scheduled)
+        < AirLabs.MAX_TIME_DEVIATION_S
+end
+
 -- 便の実効時刻（Unix秒）と採用した段階
 -- （"actual"／"estimated"／"scheduled"）を返す。
--- 段階ごとに*_utc項目を優先し、無ければ現地時刻項目を
--- utc_offset（省略時は端末のずれ）で解釈する。
+-- 実績→推定→定刻の順に、ガードを通過した最初の段階を採る。
 -- どの時刻も解釈できなければnilを返す。
 function AirLabs.effective_time(flight, direction, utc_offset)
     if type(flight) ~= "table" then return nil end
-    local prefix = direction == "arr" and "arr" or "dep"
-    local stages = {
-        { kind = "actual", field = prefix .. "_actual" },
-        { kind = "estimated", field = prefix .. "_estimated" },
-        { kind = "scheduled", field = prefix .. "_time" },
-    }
-    for _, stage in ipairs(stages) do
-        local epoch = AirLabs.epoch_utc(
-            flight[stage.field .. "_utc"])
-        if epoch then return epoch, stage.kind end
-        epoch = AirLabs.epoch_utc(flight[stage.field])
-        if epoch then
-            local offset = utc_offset
-            if offset == nil then
-                offset = AirLabs.local_utc_offset()
-            end
-            return epoch - offset, stage.kind
+    local prefix = direction_prefix(direction)
+    for _, kind in ipairs({ "actual", "estimated" }) do
+        local epoch = stage_epoch(
+            flight, prefix .. "_" .. kind, utc_offset)
+        if epoch and AirLabs.stage_time_ok(
+                flight, direction, kind, utc_offset) then
+            return epoch, kind
         end
     end
+    local scheduled = stage_epoch(
+        flight, prefix .. "_time", utc_offset)
+    if scheduled then return scheduled, "scheduled" end
     return nil
 end
 
@@ -342,15 +378,31 @@ local function normalize_flight(raw, direction)
     local delay = direction == "arr"
         and flight.arr_delayed or flight.dep_delayed
     if delay == nil then delay = flight.delayed end
-    flight.delay_min = delay
     local scheduled = direction == "arr"
         and flight.arr_time or flight.dep_time
     local estimated = direction == "arr"
         and flight.arr_estimated or flight.dep_estimated
     local actual = direction == "arr"
         and flight.arr_actual or flight.dep_actual
+    -- 異常時刻ガード：推定・実績が定刻から±6時間以上乖離
+    -- する場合は無視して定刻へフォールバックする。実績が
+    -- ガードに掛かっても推定が正常なら推定を採る。どちらも
+    -- ガードに掛かった場合は遅延表示も定刻扱い（0分）とし、
+    -- 遅延バッジを出さない。
+    local changed = nil
+    if actual and AirLabs.stage_time_ok(
+            flight, direction, "actual") then
+        changed = actual
+    elseif estimated and AirLabs.stage_time_ok(
+            flight, direction, "estimated") then
+        changed = estimated
+    end
+    if (actual or estimated) and not changed then
+        delay = 0
+    end
+    flight.delay_min = delay
     flight.scheduled_time = scheduled
-    flight.changed_time = actual or estimated
+    flight.changed_time = changed
     flight.sort_key = scheduled or "9999-99-99 99:99"
     -- 実効時刻（実績→推定→定刻、日付を含むUnix秒）。
     -- 表示順の判定はorder_flightsで現在時刻を基準に改めて行う。
@@ -397,8 +449,8 @@ function AirLabs.time_hhmm(s)
 end
 
 -- 一覧に出す時刻。実績、推定、予定の順に優先し、どれを使ったか
--- （"actual"／"estimated"／"scheduled"）も返す。予定と異なる
--- 時刻を出す場合は、呼び出し側で遅延分数と併せて示す。
+-- （"actual"／"estimated"／"scheduled"）も返す。定刻から
+-- ±6時間以上乖離した推定・実績は異常値として無視する。
 function AirLabs.display_time(flight, direction)
     local scheduled = direction == "arr"
         and flight.arr_time or flight.dep_time
@@ -406,10 +458,12 @@ function AirLabs.display_time(flight, direction)
         and flight.arr_estimated or flight.dep_estimated
     local actual = direction == "arr"
         and flight.arr_actual or flight.dep_actual
-    if actual then
+    if actual and AirLabs.stage_time_ok(
+            flight, direction, "actual") then
         return AirLabs.time_hhmm(actual), "actual"
     end
-    if estimated then
+    if estimated and AirLabs.stage_time_ok(
+            flight, direction, "estimated") then
         return AirLabs.time_hhmm(estimated), "estimated"
     end
     return AirLabs.time_hhmm(scheduled), "scheduled"
@@ -425,6 +479,8 @@ end
 
 -- 時刻列の表示。定刻と推定・実績が異なる場合は
 -- 「21:38->23:11」と併記する（矢印はASCIIで書く）。
+-- 定刻から±6時間以上乖離した推定・実績は異常値として
+-- 無視し、定刻だけを表示する。
 function AirLabs.time_pair_text(flight, direction)
     local scheduled = direction == "arr"
         and flight.arr_time or flight.dep_time
@@ -432,8 +488,16 @@ function AirLabs.time_pair_text(flight, direction)
         and flight.arr_estimated or flight.dep_estimated
     local actual = direction == "arr"
         and flight.arr_actual or flight.dep_actual
+    local changed = nil
+    if actual and AirLabs.stage_time_ok(
+            flight, direction, "actual") then
+        changed = actual
+    elseif estimated and AirLabs.stage_time_ok(
+            flight, direction, "estimated") then
+        changed = estimated
+    end
     local sched_hhmm = AirLabs.time_hhmm(scheduled)
-    local changed_hhmm = AirLabs.time_hhmm(actual or estimated)
+    local changed_hhmm = AirLabs.time_hhmm(changed)
     if sched_hhmm and changed_hhmm
             and changed_hhmm ~= sched_hhmm then
         return sched_hhmm .. "->" .. changed_hhmm

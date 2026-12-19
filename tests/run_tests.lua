@@ -348,6 +348,51 @@ do
         end
     end
     check("labels respect bounds", inside and bchosen[2])
+    -- 密集エリア：同一地点付近の12機でも候補探索で
+    -- 重ならずに配置でき、オフセット分は引き出し線を持つ。
+    local dense_items = {}
+    for i = 1, 12 do
+        dense_items[i] = {
+            ac = { hex = "dense" .. i,
+                callsign = "DENSE" .. i,
+                dist_km = 10 + i, alt_ft = 5000,
+                gs_kt = 250 },
+            x = 500 + i * 3, y = 500,
+        }
+    end
+    local function measure3(lines)
+        return 80, 18 * #lines
+    end
+    local dchosen, drects = Adsb.place_labels(
+        dense_items, 20, nil, "ftkt", measure3,
+        { x = 0, y = 0, w = 1088, h = 900 })
+    local placed_count, leader_count = 0, 0
+    local dense_list = {}
+    for i = 1, 12 do
+        if dchosen[i] then
+            placed_count = placed_count + 1
+            dense_list[#dense_list + 1] = drects[i]
+            if drects[i].leader then
+                leader_count = leader_count + 1
+            end
+        end
+    end
+    local dense_overlap = false
+    for i = 1, #dense_list do
+        for j = i + 1, #dense_list do
+            local a, b = dense_list[i], dense_list[j]
+            if a.x < b.x + b.w and b.x < a.x + a.w
+                    and a.y < b.y + b.h
+                    and b.y < a.y + a.h then
+                dense_overlap = true
+            end
+        end
+    end
+    check("dense labels placed without overlap",
+        placed_count >= 10 and leader_count >= 8
+        and not dense_overlap,
+        placed_count .. " placed, "
+            .. leader_count .. " leaders")
     -- レンジ数値は北東45度の軸上にある。
     local lx, ly = Adsb.ring_label_point(500, 500, 200)
     check("ring label on NE axis",
@@ -1267,6 +1312,108 @@ do
         AirLabs.effective_time({}, "dep", JST) == nil
         and AirLabs.effective_time(
             { dep_time = "不明" }, "dep", JST) == nil)
+    -- 異常時刻ガード：定刻から±6時間以上乖離した推定・実績は
+    -- 無視して定刻へフォールバックする（閾値は定数で明示）。
+    check("airlabs deviation threshold constant",
+        AirLabs.MAX_TIME_DEVIATION_S == 6 * 3600)
+    local function guarded_eff(estimated)
+        local e, k = AirLabs.effective_time({
+            dep_time = "2026-12-19 12:00",
+            dep_estimated = estimated,
+        }, "dep", JST)
+        return e, k
+    end
+    local sched_epoch =
+        AirLabs.epoch_utc("2026-12-19 03:00") -- JST 12:00
+    eff, eff_kind = guarded_eff("2026-12-19 17:59")
+    check("airlabs guard keeps just under +6h",
+        eff_kind == "estimated"
+        and eff == sched_epoch + 5 * 3600 + 59 * 60)
+    eff, eff_kind = guarded_eff("2026-12-19 18:00")
+    check("airlabs guard drops exactly +6h",
+        eff_kind == "scheduled" and eff == sched_epoch)
+    eff, eff_kind = guarded_eff("2026-12-19 06:01")
+    check("airlabs guard keeps just over -6h",
+        eff_kind == "estimated"
+        and eff == sched_epoch - (5 * 3600 + 59 * 60))
+    eff, eff_kind = guarded_eff("2026-12-19 06:00")
+    check("airlabs guard drops exactly -6h",
+        eff_kind == "scheduled" and eff == sched_epoch)
+    -- 日付ズレ（翌日同時刻など）はガードに掛かる。
+    eff, eff_kind = guarded_eff("2026-12-20 12:30")
+    check("airlabs guard drops date shift",
+        eff_kind == "scheduled" and eff == sched_epoch)
+    -- 実績が異常でも推定が正常なら推定を採る。
+    eff, eff_kind = AirLabs.effective_time({
+        dep_time = "2026-12-19 12:00",
+        dep_estimated = "2026-12-19 13:33",
+        dep_actual = "2026-12-20 13:00",
+    }, "dep", JST)
+    check("airlabs guard falls back to estimated",
+        eff_kind == "estimated"
+        and eff == sched_epoch + 93 * 60)
+    -- 時刻併記・表示時刻にもガードを適用し、正常な遅延は残す。
+    check("airlabs guard time pair and display",
+        AirLabs.time_pair_text({
+            dep_time = "2026-12-19 21:38",
+            dep_estimated = "2026-12-20 23:11",
+        }, "dep") == "21:38"
+        and AirLabs.time_pair_text({
+            dep_time = "2026-12-19 21:38",
+            dep_estimated = "2026-12-19 23:11",
+        }, "dep") == "21:38->23:11")
+    local disp, disp_kind = AirLabs.display_time({
+        arr_time = "2026-12-19 17:10",
+        arr_estimated = "2026-12-18 17:40",
+    }, "arr")
+    check("airlabs guard display time scheduled",
+        disp == "17:10" and disp_kind == "scheduled")
+    -- parse時：ガードに掛かった推定では遅延バッジを出さず、
+    -- 遅延表示は定刻扱い（0分）になる。正常な遅延は維持する。
+    local guarded_flights = AirLabs.parse({
+        response = {
+            { flight_iata = "XX100", dep_iata = "KIX",
+                dep_time = "2026-12-19 12:00",
+                dep_estimated = "2026-12-20 13:00",
+                dep_delayed = 1500,
+                arr_iata = "HND", status = "scheduled" },
+            { flight_iata = "XX200", dep_iata = "KIX",
+                dep_time = "2026-12-19 12:00",
+                dep_estimated = "2026-12-19 13:33",
+                dep_delayed = 93,
+                arr_iata = "HND", status = "scheduled" },
+        },
+    }, "dep")
+    local by_iata = {}
+    for _, f in ipairs(guarded_flights) do
+        by_iata[f.flight_iata] = f
+    end
+    check("airlabs guard suppresses delay badge",
+        by_iata.XX100.delay_min == 0
+        and AirLabs.delay_badge(by_iata.XX100) == false
+        and by_iata.XX100.changed_time == nil
+        and by_iata.XX100.effective_kind == "scheduled")
+    check("airlabs guard keeps normal delay",
+        by_iata.XX200.delay_min == 93
+        and AirLabs.delay_badge(by_iata.XX200) == true
+        and by_iata.XX200.changed_time
+            == "2026-12-19 13:33")
+    -- クレンジング後の並び替え：異常推定（翌日）の便も定刻が
+    -- 直近帯にあれば1ページ目先頭側へ来る。
+    local guard_now = AirLabs.epoch_utc("2026-12-19 03:05")
+    local guard_ordered = AirLabs.order_flights({
+        { flight_iata = "FUTURE",
+            dep_time = "2026-12-19 15:00" },
+        { flight_iata = "NEAR",
+            dep_time = "2026-12-19 12:00",
+            dep_estimated = "2026-12-20 13:00" },
+        { flight_iata = "PAST",
+            dep_time = "2026-12-19 10:00" },
+    }, "dep", guard_now, false, JST)
+    check("airlabs guard order near band first",
+        guard_ordered[1].flight_iata == "NEAR"
+        and guard_ordered[2].flight_iata == "FUTURE"
+        and guard_ordered[3].flight_iata == "PAST")
     -- parseが*_utc項目を取り込み、実効時刻を付ける。
     local utc_flights = AirLabs.parse({
         response = { {

@@ -233,13 +233,35 @@ function Adsb.place_labels(items, max_labels, selected_hex,
         for _, p in ipairs(base) do
             candidates[#candidates + 1] = p
         end
-        for step = 1, 4 do
-            local dx, dy = step * 30, step * 22
+        -- 密集エリアでも空きを見つけられるよう、候補を
+        -- 段階的に遠くまで、斜め方向も含めて増やす。
+        -- 遠い候補ほど引き出し線は長くなるが、ラベル同士の
+        -- 重なりより可読性を優先する。
+        for step = 1, 7 do
+            local dx, dy = step * 36, step * 26
             for _, p in ipairs(base) do
                 candidates[#candidates + 1] = { p[1] + dx, p[2] }
                 candidates[#candidates + 1] = { p[1] - dx, p[2] }
                 candidates[#candidates + 1] = { p[1], p[2] + dy }
                 candidates[#candidates + 1] = { p[1], p[2] - dy }
+                candidates[#candidates + 1] =
+                    { p[1] + dx, p[2] + dy }
+                candidates[#candidates + 1] =
+                    { p[1] + dx, p[2] - dy }
+                candidates[#candidates + 1] =
+                    { p[1] - dx, p[2] + dy }
+                candidates[#candidates + 1] =
+                    { p[1] - dx, p[2] - dy }
+            end
+            -- 記号を中心とする円周上の候補（45度刻み）。
+            -- 半径を段階的に広げ、矩形の中心を円周へ置く。
+            local radius = 70 + step * 55
+            for deg = 0, 315, 45 do
+                local a = math.rad(deg)
+                candidates[#candidates + 1] = {
+                    math.floor(radius * math.sin(a) - rw / 2),
+                    math.floor(-radius * math.cos(a) - rh / 2),
+                }
             end
         end
         local placed = nil
