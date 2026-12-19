@@ -1033,6 +1033,116 @@ do
         and AirLabs.time_hhmm(nil) == nil
         and AirLabs.time_hhmm("不明") == nil)
 
+    -- 表表示の整形：時刻併記、遅延バッジ、ゲート表記。
+    check("airlabs time pair delayed",
+        AirLabs.time_pair_text(dep_flights[3], "dep")
+            == "19:00->19:25")
+    check("airlabs time pair actual",
+        AirLabs.time_pair_text(arr_flights[1], "arr")
+            == "17:10->17:40")
+    check("airlabs time pair on time",
+        AirLabs.time_pair_text(dep_flights[2], "dep")
+            == "18:00")
+    check("airlabs delay badge threshold",
+        AirLabs.delay_badge(arr_flights[1]) == true
+        and AirLabs.delay_badge(dep_flights[3]) == false
+        and AirLabs.delay_badge({ delay_min = 29 }) == false
+        and AirLabs.delay_badge({ delay_min = 93 }) == true
+        and AirLabs.delay_badge({}) == false)
+    check("airlabs terminal gate text",
+        AirLabs.terminal_gate_text(dep_flights[3], "dep")
+            == "T1 / G12"
+        and AirLabs.terminal_gate_text(arr_flights[1], "arr")
+            == "T1 / G9 / B2"
+        and AirLabs.terminal_gate_text(
+            { dep_gate = "G6" }, "dep") == "G6"
+        and AirLabs.terminal_gate_text({}, "dep") == "")
+
+    -- コードシェア集約：運航便JQ16へ他3便をまとめる。
+    local cs_flights = AirLabs.parse({
+        response = {
+            { flight_iata = "QF1234",
+                cs_flight_iata = "JQ16",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time = "2026-12-19 21:38",
+                dep_estimated = "2026-12-19 23:11",
+                dep_delayed = 93,
+                arr_iata = "CNS", status = "scheduled" },
+            { flight_iata = "JQ16",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time = "2026-12-19 21:38",
+                dep_estimated = "2026-12-19 23:11",
+                dep_delayed = 93,
+                arr_iata = "CNS", status = "scheduled" },
+            { flight_iata = "AA5678",
+                cs_flight_iata = "JQ16",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time = "2026-12-19 21:38",
+                arr_iata = "CNS", status = "scheduled" },
+            { flight_iata = "BA9012",
+                cs_flight_iata = "JQ16",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time = "2026-12-19 21:38",
+                arr_iata = "CNS", status = "scheduled" },
+            -- 同時刻でも行先が違えば集約しない。
+            { flight_iata = "NH100",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time = "2026-12-19 21:38",
+                arr_iata = "HND", status = "scheduled" },
+            -- 定刻順の確認用に早い便を末尾へ置く。
+            { flight_iata = "MM200",
+                dep_iata = "KIX",
+                dep_time = "2026-12-19 20:00",
+                arr_iata = "NRT", status = "scheduled" },
+        },
+    }, "dep")
+    check("airlabs scheduled sort stable",
+        cs_flights[1].flight_iata == "MM200"
+        and cs_flights[2].flight_iata == "AA5678")
+    local aggregated = AirLabs.aggregate_codeshares(
+        cs_flights, "dep")
+    check("airlabs codeshare aggregated",
+        #aggregated == 3
+        and aggregated[2].flight_iata == "JQ16"
+        and aggregated[2].codeshare_count == 3,
+        #aggregated)
+    check("airlabs codeshare label",
+        AirLabs.flight_label(aggregated[2])
+            == "JQ16 (+他3便)")
+    check("airlabs codeshare list kept",
+        aggregated[2].codeshare_flights[1] == "AA5678"
+        and aggregated[2].codeshare_flights[2] == "BA9012"
+        and aggregated[2].codeshare_flights[3] == "QF1234")
+    check("airlabs codeshare off label ascii",
+        AirLabs.flight_label(cs_flights[3]) == "AA5678 (CS)"
+        or AirLabs.flight_label(cs_flights[2]) == "AA5678 (CS)")
+    check("airlabs aggregate does not mutate",
+        cs_flights[1].codeshare_count == nil)
+    check("airlabs aggregated time pair",
+        AirLabs.time_pair_text(aggregated[2], "dep")
+            == "21:38->23:11"
+        and AirLabs.delay_badge(aggregated[2]))
+
+    -- 相手空港の短い都市名。
+    check("airlabs counterpart short names",
+        AirLabs.counterpart_text("NRT",
+            "Narita International Airport") == "NRT 成田"
+        and AirLabs.counterpart_text("CNS") == "CNS ケアンズ"
+        and AirLabs.counterpart_text("PVG") == "PVG 上海浦東"
+        and AirLabs.counterpart_text("MNL") == "MNL マニラ"
+        and AirLabs.counterpart_text("HND",
+            "東京国際空港・羽田") == "HND 羽田")
+    check("airlabs counterpart derived domestic",
+        AirLabs.counterpart_text("XYZ",
+            "Somewhere Airport") == "XYZ Somewhere"
+        and AirLabs.counterpart_text("XYZ",
+            "どこか空港") == "XYZ どこか")
+    check("airlabs counterpart unknown iata only",
+        AirLabs.counterpart_text("XYZ") == "XYZ"
+        and AirLabs.counterpart_text("XYZ",
+            "A Very Long Airport Name Indeed Airport")
+            == "XYZ")
+
     -- 近傍推定分類。bearingは空港から機体への方位。
     local function nearby(over)
         local ac = {

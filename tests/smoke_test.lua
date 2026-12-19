@@ -1375,13 +1375,31 @@ do
         and drawn_exact("速度") ~= nil
         and hdr_route.x < hdr_dist.x
         and hdr_route.y < text_seen("ANA123").y)
-    -- 注意書きは表より下（画面下部）にある。
+    -- 注意書きは表より下にあり、下部タブ（y=1000）とは
+    -- 余白を空けて重ならない。
     check("airport nearby notes at bottom",
         text_seen("推定表示（APIキー未設定）").y
             > text_seen("ANA123").y
         and text_seen("推定表示（APIキー未設定）").y > 800
         and text_seen("airlabs_key.txt").y
-            > text_seen("推定表示（APIキー未設定）").y)
+            > text_seen("推定表示（APIキー未設定）").y
+        and text_seen("airlabs_key.txt").y + 16 <= 1000 - 20,
+        text_seen("airlabs_key.txt").y)
+    -- タイトル行とセルの文字は行の中で少し上へ寄せてある。
+    check("airport table text raised",
+        drawn_exact("便名").y == 190
+        and text_seen("ANA123").y == 232,
+        tostring(drawn_exact("便名").y) .. "/"
+            .. tostring(text_seen("ANA123").y))
+    -- 表に省略記号（文字化けの原因）を使わない。
+    local ellipsis_found = false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("…", 1, true)
+                or d.text:find("...", 1, true) then
+            ellipsis_found = true
+        end
+    end
+    check("airport table no ellipsis", not ellipsis_found)
     -- 行タップで便詳細へ（追跡中機体として扱う）。
     local row_button = nil
     for _, b in ipairs(frame.buttons) do
@@ -1415,13 +1433,14 @@ do
             .. tostring(_G.airlabs_requests))
     frame.airport_direction = "arr"
     drawn_texts = {}
-    frame:paintTo(make_bb(), 0, 0)
+    local arr_bb = make_bb()
+    frame:paintTo(arr_bb, 0, 0)
     check("airport airlabs arrival row",
-        text_seen("AirLabs発着表") ~= nil
-        and text_seen("JL456") ~= nil
-        and text_seen("17:40") ~= nil
+        text_seen("JL456") ~= nil
+        and text_seen("17:10->17:40") ~= nil
+        and text_seen("HND 羽田") ~= nil
         and text_seen("遅延 +30分") ~= nil
-        and text_seen("手荷物2") ~= nil)
+        and text_seen("T1 / G9 / B2") ~= nil)
     check("airport airlabs table header",
         drawn_exact("時刻") ~= nil
         and drawn_exact("便名") ~= nil
@@ -1429,10 +1448,36 @@ do
         and drawn_exact("状態") ~= nil
         and drawn_exact("ターミナル・ゲート・手荷物") ~= nil
         and drawn_exact("時刻").y < text_seen("JL456").y)
-    check("airport airlabs notes at bottom",
-        text_seen("AirLabs発着表").y > text_seen("JL456").y
-        and text_seen("AirLabs発着表").y > 800
-        and text_seen("照会") ~= nil)
+    -- 出典・取得時刻・照会回数は「更新」ボタン左横の上部にあり、
+    -- 画面下部には残らない。
+    local status_line = text_seen("出典: AirLabs")
+    local update_label = drawn_exact("更新")
+    check("airport airlabs status near update",
+        status_line ~= nil and update_label ~= nil
+        and status_line.y < text_seen("JL456").y
+        and status_line.x < update_label.x
+        and status_line.text:find("照会", 1, true) ~= nil
+        and text_seen("AirLabs発着表") == nil)
+    -- 30分遅延は反転バッジ（黒地に白文字）。
+    local badge_text = text_seen("遅延 +30分")
+    local badge_rect = false
+    for _, r in ipairs(arr_bb.rect_list) do
+        if r.color == 0 and r.h >= 30 and r.h < 48
+                and r.y > 200 and r.y < 300 then
+            badge_rect = true
+        end
+    end
+    check("airport delay badge inverted",
+        badge_text ~= nil and badge_text.fgcolor == 15
+        and badge_rect)
+    -- ゲート列は黒、ゼブラストライプ（行高の薄灰塗り）は無い。
+    local zebra = false
+    for _, r in ipairs(arr_bb.rect_list) do
+        if r.color == 12 and r.h >= 48 then zebra = true end
+    end
+    check("airport gate black no zebra",
+        text_seen("T1 / G9 / B2").fgcolor == 0
+        and not zebra)
     check("airport key never drawn",
         text_seen("TESTKEY") == nil)
     -- キャッシュ内では再照会しない。
@@ -1453,8 +1498,11 @@ do
     frame:paintTo(make_bb(), 0, 0)
     check("airport airlabs departure row",
         text_seen("NH123") ~= nil
-        and text_seen("19:25") ~= nil
-        and text_seen("遅延 +25分") ~= nil)
+        and text_seen("19:00->19:25") ~= nil
+        and text_seen("HND 羽田") ~= nil
+        and text_seen("遅延 +25分") ~= nil
+        and text_seen("T1 / G12") ~= nil
+        and text_seen("T1 / G12").fgcolor == 0)
     check("airport airlabs departure header",
         drawn_exact("行先") ~= nil
         and drawn_exact("ターミナル・ゲート") ~= nil
@@ -1549,6 +1597,125 @@ do
         and _G.airlabs_requests == requests_before_off + 2,
         tostring(frame.airport_state) .. "/"
             .. tostring(_G.airlabs_requests))
+    -- コードシェア集約：運航便JQ16へ他3便をまとめる。
+    local function cs_flight(iata, cs)
+        return {
+            flight_iata = iata, cs_flight_iata = cs,
+            codeshare = cs ~= nil and cs ~= iata,
+            dep_iata = "KIX", arr_iata = "CNS",
+            other_iata = "CNS", dep_terminal = "1",
+            dep_gate = "6",
+            dep_time = "2026-12-19 21:38",
+            dep_estimated = "2026-12-19 23:11",
+            delay_min = 93, status = "scheduled",
+            status_ja = "予定",
+            sort_key = "2026-12-19 21:38",
+        }
+    end
+    frame.airport_cache["KIX"] = {
+        at = os.time(), mode = "airlabs",
+        arr = { flights = {} },
+        dep = { flights = {
+            cs_flight("QF1234", "JQ16"),
+            cs_flight("JQ16", nil),
+            cs_flight("AA5678", "JQ16"),
+            cs_flight("BA9012", "JQ16"),
+        } },
+    }
+    frame.airport_direction = "dep"
+    frame.airport_page = 1
+    frame.aircraft = {}
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport codeshare aggregated row",
+        text_seen("JQ16 (+他3便)") ~= nil
+        and text_seen("QF1234") == nil
+        and text_seen("CNS ケアンズ") ~= nil
+        and text_seen("21:38->23:11") ~= nil
+        and text_seen("遅延 +93分") ~= nil
+        and text_seen("T1 / G6") ~= nil)
+    local cs_ellipsis = false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("…", 1, true)
+                or d.text:find("...", 1, true) then
+            cs_ellipsis = true
+        end
+    end
+    check("airport codeshare row no ellipsis",
+        not cs_ellipsis)
+    -- 集約行タップの要約にコードシェア便名が並ぶ。
+    local agg_button = nil
+    for _, b in ipairs(frame.buttons) do
+        if b.rect.y > 200 and b.rect.h == 48
+                and b.rect.w > 1000 then
+            agg_button = b
+            break
+        end
+    end
+    if agg_button then
+        agg_button.action()
+        local summary = shown[#shown]
+        check("airport aggregated summary lists codeshares",
+            summary ~= nil
+            and summary.text:find("JQ16", 1, true) ~= nil
+            and summary.text:find("AA5678", 1, true) ~= nil
+            and summary.text:find("QF1234", 1, true) ~= nil,
+            summary and summary.text)
+    end
+    -- 設定で集約OFFにすると全行が(CS)付きで出る。
+    local function cs_row()
+        for _, row in ipairs(frame:_settings_rows()) do
+            if row.label and row.label:find(
+                    "コードシェア便を集約", 1, true) then
+                return row
+            end
+        end
+    end
+    check("settings codeshare aggregate default on",
+        cs_row() ~= nil and cs_row().value == "ON")
+    cs_row().action()
+    check("settings codeshare aggregate off",
+        cs_row().value == "OFF"
+        and not frame:_airport_codeshare_aggregate())
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport codeshare rows when aggregate off",
+        text_seen("AA5678 (CS)") ~= nil
+        and text_seen("QF1234 (CS)") ~= nil
+        and text_seen("(+他") == nil)
+    cs_row().action()
+    check("settings codeshare aggregate back on",
+        cs_row().value == "ON")
+    -- ページ送りのタップ領域は高さ72で、下部タブと重ならない。
+    local many = {}
+    for i = 1, 30 do
+        local f = cs_flight("NH" .. (100 + i), nil)
+        f.other_iata = "HND"
+        f.arr_iata = "HND"
+        f.dep_time = string.format(
+            "2026-12-19 %02d:%02d", 6 + math.floor(i / 6),
+            (i % 6) * 10)
+        f.sort_key = f.dep_time
+        f.delay_min = 0
+        many[#many + 1] = f
+    end
+    frame.airport_cache["KIX"].dep.flights = many
+    frame.airport_page = 1
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local pager_button = nil
+    for _, b in ipairs(frame.buttons) do
+        if b.rect.h == 72 and b.rect.y > 700
+                and b.rect.y < 1000 and b.rect.w == 220 then
+            pager_button = b
+        end
+    end
+    check("airport pager tap target roomy",
+        pager_button ~= nil
+        and pager_button.rect.y + pager_button.rect.h
+            <= 1000 - 20
+        and text_seen("1 / ") ~= nil,
+        pager_button and pager_button.rect.y)
     os.remove(key_path)
     frame:_on_tab("radar")
 end
@@ -1848,6 +2015,42 @@ do
     end
     check("dark airport table header inverted",
         dark_header_white and dark_header_bg)
+    -- ダークモードの遅延バッジは白地に黒文字へ反転する。
+    frame.airport_cache["KIX"] = {
+        at = os.time(), mode = "airlabs",
+        arr = { flights = {} },
+        dep = { flights = { {
+            flight_iata = "JQ16", dep_iata = "KIX",
+            arr_iata = "CNS", other_iata = "CNS",
+            dep_terminal = "1", dep_gate = "6",
+            dep_time = "2026-12-19 21:38",
+            dep_estimated = "2026-12-19 23:11",
+            delay_min = 93, status = "scheduled",
+            status_ja = "予定",
+            sort_key = "2026-12-19 21:38",
+        } } },
+    }
+    do
+        frame.airport_direction = "dep"
+        frame.airport_page = 1
+        drawn_texts = {}
+        local dark_badge_bb = make_bb()
+        frame:paintTo(dark_badge_bb, 0, 0)
+        local dark_badge_text, dark_badge_rect = false, false
+        for _, d in ipairs(drawn_texts) do
+            if d.text == "遅延 +93分" and d.fgcolor == 0 then
+                dark_badge_text = true
+            end
+        end
+        for _, r in ipairs(dark_badge_bb.rect_list) do
+            if r.color == 15 and r.h >= 30 and r.h < 48
+                    and r.y > 200 and r.y < 400 then
+                dark_badge_rect = true
+            end
+        end
+        check("dark airport delay badge inverted",
+            dark_badge_text and dark_badge_rect)
+    end
     frame.screen_id = "settings"
     drawn_texts = {}
     local dark_settings_bb = make_bb()

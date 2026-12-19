@@ -159,8 +159,9 @@ local function normalize_flight(raw, direction)
         and flight.arr_estimated or flight.dep_estimated
     local actual = direction == "arr"
         and flight.arr_actual or flight.dep_actual
-    flight.sort_key = scheduled or estimated or actual
-        or "9999-99-99 99:99"
+    flight.scheduled_time = scheduled
+    flight.changed_time = actual or estimated
+    flight.sort_key = scheduled or "9999-99-99 99:99"
     return flight
 end
 
@@ -187,6 +188,8 @@ function AirLabs.parse(decoded, direction)
             flights[#flights + 1] = flight
         end
     end
+    -- 定刻（予定時刻）の昇順。定刻が無い便は末尾へ回し、
+    -- 同時刻は便名で安定させる。
     table.sort(flights, function(a, b)
         if a.sort_key ~= b.sort_key then
             return a.sort_key < b.sort_key
@@ -221,6 +224,297 @@ function AirLabs.display_time(flight, direction)
         return AirLabs.time_hhmm(estimated), "estimated"
     end
     return AirLabs.time_hhmm(scheduled), "scheduled"
+end
+
+--------------------------------------------------------------------------
+-- 表表示用の整形（コードシェア集約、短い都市名、時刻併記など）
+--
+-- E-Inkのフォントに無い記号（省略記号など）は使わず、ASCIIと
+-- 日本語だけで表す。便名後の文字化けは、列幅不足による省略
+-- 記号の描画が原因だったため、表では切り詰め自体を行わない。
+--------------------------------------------------------------------------
+
+-- 時刻列の表示。定刻と推定・実績が異なる場合は
+-- 「21:38->23:11」と併記する（矢印はASCIIで書く）。
+function AirLabs.time_pair_text(flight, direction)
+    local scheduled = direction == "arr"
+        and flight.arr_time or flight.dep_time
+    local estimated = direction == "arr"
+        and flight.arr_estimated or flight.dep_estimated
+    local actual = direction == "arr"
+        and flight.arr_actual or flight.dep_actual
+    local sched_hhmm = AirLabs.time_hhmm(scheduled)
+    local changed_hhmm = AirLabs.time_hhmm(actual or estimated)
+    if sched_hhmm and changed_hhmm
+            and changed_hhmm ~= sched_hhmm then
+        return sched_hhmm .. "->" .. changed_hhmm
+    end
+    return sched_hhmm or changed_hhmm or "--:--"
+end
+
+-- 大幅遅延（30分以上）は反転バッジで強調する。
+function AirLabs.delay_badge(flight)
+    return flight.delay_min ~= nil and flight.delay_min >= 30
+end
+
+-- ターミナル・ゲート・手荷物の表示。「T1 / G6」「T1 / G6 / B3」
+-- の形にし、欠けた項目は省く。数字だけの値には接頭辞を補い、
+-- 既に接頭辞付きの値はそのまま使う。
+local function prefixed(value, prefix)
+    value = trim(value)
+    if not value then return nil end
+    if value:match("^%d") then
+        return prefix .. value
+    end
+    return value
+end
+
+function AirLabs.terminal_gate_text(flight, direction)
+    local parts = {}
+    if direction == "arr" then
+        parts[#parts + 1] = prefixed(flight.arr_terminal, "T")
+        parts[#parts + 1] = prefixed(flight.arr_gate, "G")
+        parts[#parts + 1] = prefixed(flight.arr_baggage, "B")
+    else
+        parts[#parts + 1] = prefixed(flight.dep_terminal, "T")
+        parts[#parts + 1] = prefixed(flight.dep_gate, "G")
+    end
+    local kept = {}
+    for _, part in ipairs(parts) do
+        if part then kept[#kept + 1] = part end
+    end
+    return table.concat(kept, " / ")
+end
+
+-- コードシェア便の集約。同じ相手空港・同じ定刻（ターミナルが
+-- あればそれも一致）の行を、運航便の1行へまとめる。運航便は
+-- 他行のcs_flight_iataと一致する行を優先し、無ければ
+-- コードシェアでない行、それも無ければ先頭行とする。
+-- 元の一覧は変更せず、集約後の新しい一覧を返す。集約された
+-- 便名は codeshare_flights に入る。
+function AirLabs.aggregate_codeshares(flights, direction)
+    local groups = {}
+    local order = {}
+    for _, flight in ipairs(flights or {}) do
+        local scheduled = direction == "arr"
+            and flight.arr_time or flight.dep_time
+        local terminal = direction == "arr"
+            and flight.arr_terminal or flight.dep_terminal
+        local key
+        if flight.other_iata and scheduled then
+            key = flight.other_iata .. "|" .. scheduled
+                .. "|" .. (terminal or "")
+        else
+            -- 相手空港か定刻が無い行は誤集約を避けて単独扱い。
+            key = "\0" .. tostring(flight)
+        end
+        if not groups[key] then
+            groups[key] = {}
+            order[#order + 1] = key
+        end
+        local group = groups[key]
+        group[#group + 1] = flight
+    end
+    local out = {}
+    for _, key in ipairs(order) do
+        local group = groups[key]
+        local operating = nil
+        -- 他行のcs_flight_iataが指す行が運航便である。
+        for _, flight in ipairs(group) do
+            for _, other in ipairs(group) do
+                if other ~= flight
+                        and other.cs_flight_iata
+                        and flight.flight_iata
+                        and other.cs_flight_iata
+                            == flight.flight_iata then
+                    operating = flight
+                    break
+                end
+            end
+            if operating then break end
+        end
+        if not operating then
+            for _, flight in ipairs(group) do
+                if not flight.codeshare then
+                    operating = flight
+                    break
+                end
+            end
+        end
+        operating = operating or group[1]
+        local merged = {}
+        for k, v in pairs(operating) do merged[k] = v end
+        local cs_list = {}
+        local seen = {}
+        for _, flight in ipairs(group) do
+            if flight ~= operating and flight.flight_iata
+                    and flight.flight_iata
+                        ~= operating.flight_iata
+                    and not seen[flight.flight_iata] then
+                seen[flight.flight_iata] = true
+                cs_list[#cs_list + 1] = flight.flight_iata
+            end
+        end
+        table.sort(cs_list)
+        merged.codeshare_flights = cs_list
+        merged.codeshare_count = #cs_list
+        out[#out + 1] = merged
+    end
+    table.sort(out, function(a, b)
+        if a.sort_key ~= b.sort_key then
+            return a.sort_key < b.sort_key
+        end
+        return (a.flight_iata or "") < (b.flight_iata or "")
+    end)
+    return out
+end
+
+-- 便名列の表示。集約時は「JQ16 (+他3便)」、集約OFFで
+-- コードシェア便はASCIIの「(CS)」だけを付ける。
+function AirLabs.flight_label(flight)
+    local label = flight.flight_iata or "便名不明"
+    if flight.codeshare_count and flight.codeshare_count > 0 then
+        return string.format("%s (+他%d便)",
+            label, flight.codeshare_count)
+    end
+    if flight.codeshare then
+        return label .. " (CS)"
+    end
+    return label
+end
+
+-- 相手空港の短い都市名。国内主要空港と、関空・羽田・成田・
+-- 伊丹・中部・福岡・新千歳・那覇からの主な国際線就航地を
+-- 内蔵する。辞書に無い国内空港は空港データの名称から
+-- 「空港」等の接尾辞を落として短くし、それも無ければ
+-- IATAコードだけを表示する（省略記号で切らない）。
+local SHORT_NAMES = {
+    -- 国内
+    KIX = "関西", ITM = "伊丹", UKB = "神戸",
+    HND = "羽田", NRT = "成田", IBR = "茨城",
+    NGO = "中部", NKM = "名古屋小牧", FSZ = "静岡",
+    FUK = "福岡", KKJ = "北九州", HSG = "佐賀",
+    NGS = "長崎", KMJ = "熊本", OIT = "大分",
+    KMI = "宮崎", KOJ = "鹿児島", ASJ = "奄美",
+    TNE = "種子島", KUM = "屋久島", KKX = "喜界",
+    RNJ = "与論", OKE = "沖永良部", FUJ = "五島福江",
+    TSJ = "対馬", IKI = "壱岐",
+    CTS = "新千歳", HKD = "函館", AKJ = "旭川",
+    OBO = "帯広", KUH = "釧路", MMB = "女満別",
+    WKJ = "稚内", SHB = "中標津", RIS = "利尻",
+    OIR = "奥尻", OKD = "札幌丘珠",
+    SDJ = "仙台", AOJ = "青森", HNA = "花巻",
+    AXT = "秋田", GAJ = "山形", FKS = "福島",
+    KIJ = "新潟", MMJ = "松本", TOY = "富山",
+    KMQ = "小松", HIJ = "広島", OKJ = "岡山",
+    IZO = "出雲", UBJ = "山口宇部", TTJ = "鳥取",
+    YGJ = "米子", TAK = "高松", MYJ = "松山",
+    KCZ = "高知", TKS = "徳島",
+    OKA = "那覇", ISG = "石垣", MMY = "宮古",
+    SHI = "下地島", UEO = "久米島", KTD = "北大東",
+    MMD = "南大東", TRA = "多良間", HTR = "波照間",
+    OGN = "与那国",
+    -- 韓国・台湾・中国・香港
+    ICN = "仁川", GMP = "金浦", PUS = "釜山",
+    CJU = "済州", TAE = "大邱", KWJ = "光州",
+    TPE = "台北桃園", TSA = "台北松山", KHH = "高雄",
+    RMQ = "台中", TNN = "台南",
+    HKG = "香港", MFM = "マカオ",
+    PVG = "上海浦東", SHA = "上海虹橋",
+    PEK = "北京首都", PKX = "北京大興",
+    CAN = "広州", SZX = "深圳", XIY = "西安",
+    CKG = "重慶", CTU = "成都", TFU = "成都天府",
+    HGH = "杭州", NKG = "南京", XMN = "厦門",
+    DLC = "大連", SHE = "瀋陽", HRB = "ハルビン",
+    TSN = "天津", WUH = "武漢", CSX = "長沙",
+    KMG = "昆明", SYX = "三亜", HAK = "海口",
+    TAO = "青島", YNT = "煙台", WEH = "威海",
+    -- 東南アジア・南アジア
+    BKK = "バンコク", DMK = "ドンムアン",
+    CNX = "チェンマイ", HKT = "プーケット",
+    SIN = "シンガポール", KUL = "クアラルンプール",
+    PEN = "ペナン", LGK = "ランカウイ",
+    MNL = "マニラ", CEB = "セブ", CRK = "クラーク",
+    HAN = "ハノイ", SGN = "ホーチミン", DAD = "ダナン",
+    DPS = "バリ", CGK = "ジャカルタ", SUB = "スラバヤ",
+    RGN = "ヤンゴン", PNH = "プノンペン",
+    VTE = "ビエンチャン", BWN = "ブルネイ",
+    DEL = "デリー", BOM = "ムンバイ",
+    BLR = "ベンガルール", MAA = "チェンナイ",
+    HYD = "ハイデラバード", CCU = "コルカタ",
+    CMB = "コロンボ", KTM = "カトマンズ",
+    DAC = "ダッカ", MLE = "マレ",
+    -- オセアニア・太平洋
+    GUM = "グアム", SPN = "サイパン", ROR = "パラオ",
+    HNL = "ホノルル", KOA = "コナ", OGG = "マウイ",
+    CNS = "ケアンズ", BNE = "ブリスベン",
+    SYD = "シドニー", MEL = "メルボルン",
+    PER = "パース", ADL = "アデレード",
+    AKL = "オークランド", CHC = "クライストチャーチ",
+    NAN = "フィジー", NOU = "ヌメア", PPT = "タヒチ",
+    -- 北米
+    LAX = "ロサンゼルス", SFO = "サンフランシスコ",
+    SEA = "シアトル", JFK = "ニューヨーク",
+    EWR = "ニューアーク", ORD = "シカゴ",
+    DFW = "ダラス", IAH = "ヒューストン",
+    DEN = "デンバー", LAS = "ラスベガス",
+    SAN = "サンディエゴ", PDX = "ポートランド",
+    ANC = "アンカレッジ", YVR = "バンクーバー",
+    YYZ = "トロント", YYC = "カルガリー",
+    -- 欧州・中東・その他
+    DOH = "ドーハ", DXB = "ドバイ", AUH = "アブダビ",
+    IST = "イスタンブール", HEL = "ヘルシンキ",
+    FRA = "フランクフルト", MUC = "ミュンヘン",
+    ZRH = "チューリッヒ", VIE = "ウィーン",
+    CDG = "パリ", LHR = "ロンドン",
+    AMS = "アムステルダム", MAD = "マドリード",
+    BCN = "バルセロナ", FCO = "ローマ",
+    UBN = "ウランバートル", KHV = "ハバロフスク",
+    VVO = "ウラジオストク",
+}
+
+-- 空港データの名称から短い形を作る。日本語名は「国際空港」
+-- 「空港」を落とし、「・」があれば後半を取る。英語名は
+-- "International Airport" 等の接尾辞を落とす。長すぎる
+-- 場合は使わずnilを返す（省略記号で切らないため）。
+local function derive_short_name(name)
+    name = trim(name)
+    if not name then return nil end
+    local after = name:match("・(.+)$")
+    if after and not after:find("[%a]") then
+        name = after
+    end
+    name = name:gsub("国際空港$", "")
+    name = name:gsub("空港$", "")
+    name = name:gsub("%s*International Airport$", "")
+    name = name:gsub("%s*Airport$", "")
+    name = name:gsub("%s*Airfield$", "")
+    name = name:gsub("%s*International$", "")
+    name = trim(name)
+    if not name then return nil end
+    -- バイト長で大まかに絞る（日本語は1文字3バイト）。
+    if #name > 24 then return nil end
+    return name
+end
+
+function AirLabs.short_name(iata, fallback_name)
+    local code = AirLabs.normalize_iata(iata)
+    if code and SHORT_NAMES[code] then
+        return SHORT_NAMES[code]
+    end
+    return derive_short_name(fallback_name)
+end
+
+-- 相手空港列の表示。「NRT 成田」の形に統一し、短い都市名が
+-- 分からなければIATAコードだけを出す。
+function AirLabs.counterpart_text(iata, fallback_name)
+    local code = AirLabs.normalize_iata(iata)
+        or trim(iata) or "?"
+    local short = AirLabs.short_name(code, fallback_name)
+    if short then
+        return code .. " " .. short
+    end
+    return code
 end
 
 --------------------------------------------------------------------------
