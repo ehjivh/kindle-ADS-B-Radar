@@ -108,9 +108,9 @@ function Adsb.filter(body, distance_fn, opts)
     return out
 end
 
--- ラベル文字列：コールサイン（または登録番号／16進アドレス）、高度、速度。
+-- ラベル3段：コールサイン（または登録番号／16進アドレス）、高度、速度。
 -- 単位："ftkt"（既定）または"metric"。
-function Adsb.label_text(ac, units)
+function Adsb.label_lines(ac, units)
     local name = ac.callsign or ac.registration or ac.hex
     local parts = { name }
     if ac.ground then
@@ -136,14 +136,19 @@ function Adsb.label_text(ac, units)
                 math.floor(ac.gs_kt + 0.5))
         end
     end
-    return table.concat(parts, " ")
+    return parts
+end
+
+-- 1行表記（選択中情報など）。
+function Adsb.label_text(ac, units)
+    return table.concat(Adsb.label_lines(ac, units), " ")
 end
 
 -- ラベルを付ける航空機を選ぶ（仕様書5.3）：選択中を最優先とし、
 -- 次に中心に近い順、次に低高度順。衝突回避では、採用済みラベルと
 -- 矩形が重なる低優先ラベルを落とす。
 -- items：画面位置{ac=, x=, y=}の一覧。
--- measure_fn(text)は幅と高さを返す。項目番号をキーとする集合と、
+-- measure_fn(lines)は3段ラベルの幅と高さを返す。項目番号をキーとする集合と、
 -- 同じく項目番号をキーとするラベル矩形を返す。
 function Adsb.select_labels(items, max_labels, selected_hex,
         units, measure_fn)
@@ -167,11 +172,11 @@ function Adsb.select_labels(items, max_labels, selected_hex,
     for _, i in ipairs(order) do
         if #accepted >= max_labels then break end
         local item = items[i]
-        local text = Adsb.label_text(item.ac, units)
-        local w, h = measure_fn(text)
+        local lines = Adsb.label_lines(item.ac, units)
+        local w, h = measure_fn(lines)
         local rect = {
             x = item.x + 14, y = item.y - math.floor(h / 2),
-            w = w + 8, h = h + 4, text = text,
+            w = w + 8, h = h + 4, lines = lines,
         }
         local collides = false
         for _, other in ipairs(accepted) do

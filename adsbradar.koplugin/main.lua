@@ -39,7 +39,7 @@ local TileCache = require("adsbradar_tilecache")
 local Background = require("adsbradar_background")
 
 local Screen = Device.screen
-local VERSION = "0.1.0"
+local VERSION = "0.1.1"
 
 local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
@@ -417,7 +417,7 @@ end
 function Frame:_layout()
     local w, h = Screen:getWidth(), Screen:getHeight()
     local scale = math.min(w / 1448, h / 1072)
-    local header_h = math.floor(76 * scale)
+    local header_h = math.floor(96 * scale)
     local bar_h = math.floor(72 * scale)
     local panel_w = math.floor(360 * scale)
     local radar_size = math.min(w - panel_w, h - header_h - bar_h)
@@ -1257,6 +1257,9 @@ function Frame:paintTo(bb, x, y)
         else
             self:_paint_radar(bb, L)
         end
+        if self.map_update then
+            self:_paint_map_progress(bb, L)
+        end
         self:_paint_bottom_bar(bb, L)
     end)
     if not ok then
@@ -1291,7 +1294,7 @@ function Frame:_draw_button(bb, L, rect, label, filled, action,
         bb:paintRect(rect.x, rect.y, 2, rect.h, BLACK)
         bb:paintRect(rect.x + rect.w - 2, rect.y, 2, rect.h, BLACK)
     end
-    local size = font_size or math.floor(28 * L.scale)
+    local size = font_size or math.floor(19 * L.scale)
     local label_fit = fit_text(label, size, true,
         rect.w - math.floor(16 * L.scale))
     local dimen = text_dimen(label_fit, size, true)
@@ -1302,6 +1305,39 @@ function Frame:_draw_button(bb, L, rect, label, filled, action,
     if action then
         self:_add_button(rect, action)
     end
+end
+
+-- 地図更新中の進捗バナー。タイルごとに再描画され、
+-- 中止ボタンが常に押せる（2026-12-19実機確認）。
+function Frame:_paint_map_progress(bb, L)
+    local mu = self.map_update
+    local scale = L.scale
+    local h = math.floor(84 * scale)
+    local y = L.content_h - h - math.floor(12 * scale)
+    local x = L.margin
+    local w = L.w - 2 * L.margin
+    bb:paintRect(x, y, w, h, WHITE)
+    bb:paintRect(x, y, w, 3, BLACK)
+    bb:paintRect(x, y + h - 3, w, 3, BLACK)
+    bb:paintRect(x, y, 3, h, BLACK)
+    bb:paintRect(x + w - 3, y, 3, h, BLACK)
+    local text = string.format(
+        "地図を更新中 %d／%d枚（取得 %.1f MB、失敗 %d件）",
+        mu.index, #mu.tiles,
+        mu.downloaded_bytes / 1048576, mu.failures)
+    draw_text(bb, text, x + math.floor(24 * scale),
+        y + math.floor(22 * scale),
+        math.floor(20 * scale), true, BLACK)
+    local btn_w = math.floor(200 * scale)
+    local btn_h = math.floor(56 * scale)
+    self:_draw_button(bb, L, {
+        x = x + w - btn_w - math.floor(16 * scale),
+        y = y + math.floor((h - btn_h) / 2),
+        w = btn_w, h = btn_h,
+    }, "中止", false, function()
+        mu.cancelled = true
+        UIManager:setDirty(self, "full")
+    end)
 end
 
 function Frame:_paint_bottom_bar(bb, L)
@@ -1325,7 +1361,7 @@ function Frame:_paint_bottom_bar(bb, L)
                     or self.screen_id == "selector"))
         self:_draw_button(bb, L, rect, tab.label, active,
             function() self:_on_tab(tab.id) end,
-            math.floor(30 * L.scale))
+            math.floor(21 * L.scale))
     end
 end
 
@@ -1342,17 +1378,17 @@ function Frame:_on_tab(id)
 end
 
 function Frame:_header(bb, L, title)
-    local y = math.floor(18 * L.scale)
+    local y = math.floor(10 * L.scale)
     draw_fit(bb, title, L.margin, y, L.w - 2 * L.margin,
-        math.floor(34 * L.scale), true, BLACK)
-    local line_y = L.header_h - math.floor(8 * L.scale)
+        math.floor(24 * L.scale), true, BLACK)
+    local line_y = L.header_h - math.floor(10 * L.scale)
     bb:paintRect(L.margin, line_y, L.w - 2 * L.margin, 3, BLACK)
     return L.header_h + math.floor(16 * L.scale)
 end
 
 function Frame:_paint_notice(bb, L, y)
     if not self.notice then return y end
-    local size = math.floor(24 * L.scale)
+    local size = math.floor(17 * L.scale)
     draw_fit(bb, self.notice, L.margin, y, L.w - 2 * L.margin,
         size, false, DARK_GRAY)
     return y + math.floor(40 * L.scale)
@@ -1380,15 +1416,38 @@ function Frame:_fetch_status_text()
     return "未取得"
 end
 
+-- 電池アイコン（外枠＋残量比例の塗り＋端子）。幅を返す。
+local function draw_battery_icon(bb, x, y, scale, percent, charging)
+    local w = math.floor(44 * scale)
+    local h = math.floor(22 * scale)
+    local t = math.max(2, math.floor(3 * scale))
+    bb:paintRect(x, y, w, t, BLACK)
+    bb:paintRect(x, y + h - t, w, t, BLACK)
+    bb:paintRect(x, y, t, h, BLACK)
+    bb:paintRect(x + w - t, y, t, h, BLACK)
+    bb:paintRect(x + w + 2, y + math.floor(h / 4),
+        math.floor(5 * scale), math.floor(h / 2), BLACK)
+    local inner_w = w - 2 * t - 4
+    local fill = math.floor(inner_w * math.max(0,
+        math.min(100, percent)) / 100)
+    if fill > 0 then
+        bb:paintRect(x + t + 2, y + t + 2, fill, h - 2 * t - 4,
+            charging and BLACK or DARK_GRAY)
+    end
+    return w + math.floor(7 * scale)
+end
+
 function Frame:_paint_radar(bb, L)
     local profile = self:_current_profile()
     local scale = L.scale
     -- ヘッダー：プロファイル名（タップでセレクタ）、座標、状態。
-    local name_size = math.floor(36 * scale)
+    -- 実機ではフォントサイズがDPI換算で約1.7倍に描かれるため、
+    -- サイズは控えめにし、文字と区切り線を離す（2026-12-19実機確認）。
+    local name_size = math.floor(24 * scale)
     local name_text = fit_text(profile.name, name_size, true,
         L.w - L.panel_w - 2 * L.margin)
     local name_dimen = draw_text(bb, name_text, L.margin,
-        math.floor(14 * scale), name_size, true, BLACK)
+        math.floor(8 * scale), name_size, true, BLACK)
     self:_add_button({
         x = L.margin, y = 0,
         w = name_dimen.w + math.floor(24 * scale),
@@ -1399,24 +1458,34 @@ function Frame:_paint_radar(bb, L)
     end)
     draw_text(bb, string.format("%.6f, %.6f  %d km  %d機",
         profile.lat, profile.lon, self.range_km, #self.aircraft),
-        L.margin, math.floor(14 * scale) + name_dimen.h,
-        math.floor(22 * scale), false, DARK_GRAY)
+        L.margin, math.floor(54 * scale),
+        math.floor(15 * scale), false, DARK_GRAY)
+    -- 右上：取得情報＋電池アイコン＋パーセントを横並びにする。
     local status = self:_fetch_status_text()
-    local status_size = math.floor(24 * scale)
+    local status_size = math.floor(17 * scale)
     local status_dimen = text_dimen(status, status_size, false)
-    draw_text(bb, status, L.w - L.margin - status_dimen.w,
-        math.floor(20 * scale), status_size, false,
-        self.fetch_state == "failed" and BLACK or DARK_GRAY)
     local capacity, charging = battery_info()
+    local batt_text = capacity and string.format("%d%%%s", capacity,
+        charging and " 充電" or "") or ""
+    local batt_dimen = text_dimen(batt_text, status_size, false)
+    local icon_w = capacity and math.floor(51 * scale) or 0
+    local gap = math.floor(14 * scale)
+    local total_w = status_dimen.w
+        + (capacity and (gap + icon_w + math.floor(6 * scale)
+            + batt_dimen.w) or 0)
+    local hx = L.w - L.margin - total_w
+    local hy = math.floor(12 * scale)
+    draw_text(bb, status, hx, hy, status_size, false,
+        self.fetch_state == "failed" and BLACK or DARK_GRAY)
     if capacity then
-        local batt = string.format("電池 %d%%%s", capacity,
-            charging and "（充電中）" or "")
-        local batt_dimen = text_dimen(batt, status_size, false)
-        draw_text(bb, batt, L.w - L.margin - batt_dimen.w,
-            math.floor(20 * scale) + status_dimen.h + 4,
+        local ix = hx + status_dimen.w + gap
+        draw_battery_icon(bb, ix, hy + math.floor(4 * scale),
+            scale, capacity, charging)
+        draw_text(bb, batt_text,
+            ix + icon_w + math.floor(6 * scale), hy,
             status_size, false, DARK_GRAY)
     end
-    bb:paintRect(L.margin, L.header_h - math.floor(8 * scale),
+    bb:paintRect(L.margin, L.header_h - math.floor(10 * scale),
         L.w - 2 * L.margin, 3, BLACK)
 
     -- レーダー円盤。
@@ -1515,24 +1584,31 @@ function Frame:_paint_aircraft(bb, L)
         }
     end
     self.radar_items = items
-    local label_size = math.floor(22 * L.scale)
+    local label_size = math.floor(15 * L.scale)
+    local line_h = text_dimen("0", label_size, false).h
     local chosen, rects = Adsb.select_labels(items,
         self.settings:get("max_labels") or 20,
         self.selected_hex, self.settings:get("units"),
-        function(text)
-            local d = text_dimen(text, label_size, false)
-            return d.w, d.h
+        function(lines)
+            local w = 0
+            for _, line in ipairs(lines) do
+                local d = text_dimen(line, label_size, false)
+                if d.w > w then w = d.w end
+            end
+            return w, line_h * #lines
         end)
     for i, item in ipairs(items) do
         self:_paint_aircraft_symbol(bb, L, item)
         if chosen[i] then
             local rect = rects[i]
+            -- 白地のみ。下線や枠は付けない（2026-12-19実機確認）。
             bb:paintRect(rect.x, rect.y, rect.w, rect.h, WHITE)
-            bb:paintRect(rect.x, rect.y, rect.w, 1, GRAY)
-            bb:paintRect(rect.x, rect.y + rect.h - 1, rect.w, 1, GRAY)
-            draw_text(bb, rect.text, rect.x + 4, rect.y + 2,
-                label_size, false,
-                item.ac.freshness == "stale" and GRAY or BLACK)
+            for j, line in ipairs(rect.lines) do
+                draw_text(bb, line, rect.x + 4,
+                    rect.y + 2 + (j - 1) * line_h,
+                    label_size, false,
+                    item.ac.freshness == "stale" and GRAY or BLACK)
+            end
         end
     end
 end
@@ -1579,9 +1655,9 @@ function Frame:_paint_radar_panel(bb, L)
     local x = L.w - L.panel_w + math.floor(16 * scale)
     local w = L.panel_w - math.floor(32 * scale)
     local y = L.header_h + math.floor(20 * scale)
-    draw_text(bb, "レンジ", x, y, math.floor(24 * scale),
+    draw_text(bb, "レンジ", x, y, math.floor(18 * scale),
         true, DARK_GRAY)
-    y = y + math.floor(44 * scale)
+    y = y + math.floor(36 * scale)
     local btn_w = math.floor((w - math.floor(16 * scale)) / 2)
     local btn_h = math.floor(64 * scale)
     for i, range_km in ipairs(RANGES) do
@@ -1603,9 +1679,9 @@ function Frame:_paint_radar_panel(bb, L)
         function() self:_fetch_now() end)
     y = y + btn_h + math.floor(28 * scale)
     -- 選択中航空機の概要（Phase 1：詳細画面なし）。
-    draw_text(bb, "選択中", x, y, math.floor(24 * scale),
+    draw_text(bb, "選択中", x, y, math.floor(18 * scale),
         true, DARK_GRAY)
-    y = y + math.floor(42 * scale)
+    y = y + math.floor(34 * scale)
     local selected = nil
     for _, ac in ipairs(self.aircraft) do
         if ac.hex == self.selected_hex then
@@ -1613,41 +1689,48 @@ function Frame:_paint_radar_panel(bb, L)
             break
         end
     end
-    local line_size = math.floor(24 * scale)
+    local line_size = math.floor(17 * scale)
     if selected then
         local profile = self:_current_profile()
         local _, bearing = Projection.distance_bearing(
             profile.lat, profile.lon, selected.lat, selected.lon)
-        local lines = {
-            Adsb.label_text(selected, self.settings:get("units")),
-            string.format("距離 %.1f km  方位 %d°",
-                selected.dist_km or 0, math.floor(bearing + 0.5)),
-            selected.track_deg and string.format("針路 %d°",
-                math.floor(selected.track_deg + 0.5)) or "針路 不明",
-            selected.baro_rate_fpm and string.format("昇降率 %d ft/min",
-                math.floor(selected.baro_rate_fpm)) or "",
-            string.format("ICAO %s%s", selected.hex,
-                selected.type_code
-                    and ("  " .. selected.type_code) or ""),
-        }
+        local lines = Adsb.label_lines(selected,
+            self.settings:get("units"))
+        lines[#lines + 1] = string.format("距離 %.1f km",
+            selected.dist_km or 0)
+        lines[#lines + 1] = string.format("方位 %d°",
+            math.floor(bearing + 0.5))
+        lines[#lines + 1] = selected.track_deg
+            and string.format("針路 %d°",
+                math.floor(selected.track_deg + 0.5)) or "針路 不明"
+        if selected.baro_rate_fpm then
+            lines[#lines + 1] = string.format("昇降率 %d ft/min",
+                math.floor(selected.baro_rate_fpm))
+        end
+        lines[#lines + 1] = string.format("ICAO %s",
+            selected.hex)
+        if selected.type_code then
+            lines[#lines + 1] = "機種 " .. selected.type_code
+        end
         for _, line in ipairs(lines) do
             if line ~= "" then
                 draw_fit(bb, line, x, y, w, line_size, false, BLACK)
-                y = y + math.floor(38 * scale)
+                y = y + math.floor(30 * scale)
             end
         end
     else
         draw_text(bb, "機体をタップで選択", x, y, line_size,
             false, DARK_GRAY)
-        y = y + math.floor(38 * scale)
+        y = y + math.floor(30 * scale)
     end
-    -- 出典表示、常時表示（仕様書4.1／5.1）。
-    local attr_size = math.floor(19 * scale)
-    local attr_y = L.content_h - math.floor(76 * scale)
-    draw_fit(bb, "地図: 国土地理院 最適化ベクトルタイル（加工）",
-        x, attr_y, w, attr_size, false, DARK_GRAY)
-    draw_fit(bb, "航空機: adsb.fi Open Data",
-        x, attr_y + math.floor(30 * scale), w, attr_size,
+    -- 出典表示、常時表示（仕様書4.1／5.1）。パネル幅では
+    -- 切り詰められるため、左下の広い場所へ小さく出す。
+    local attr_size = math.floor(13 * scale)
+    local attr_y = L.content_h - math.floor(52 * scale)
+    draw_text(bb, "地図: 国土地理院 最適化ベクトルタイル（加工）",
+        L.margin, attr_y, attr_size, false, DARK_GRAY)
+    draw_text(bb, "航空機: adsb.fi Open Data",
+        L.margin, attr_y + math.floor(24 * scale), attr_size,
         false, DARK_GRAY)
 end
 
@@ -1704,7 +1787,7 @@ function Frame:_paint_selector(bb, L)
             p.default_range_km, have, total)
         self:_draw_button(bb, L, rect, label, current,
             function() self:_select_profile(p.id, true) end,
-            math.floor(26 * L.scale))
+            math.floor(19 * L.scale))
         y = y + row_h
     end
     if pages > 1 then
@@ -1765,7 +1848,7 @@ function Frame:_paint_profiles(bb, L)
             p.lat, p.lon, p.default_range_km,
             is_default and "  ★起動時" or "")
         draw_fit(bb, label, L.margin, y,
-            L.w - 2 * L.margin, math.floor(26 * scale), true, BLACK)
+            L.w - 2 * L.margin, math.floor(19 * scale), true, BLACK)
         local btn_y = y + math.floor(42 * scale)
         local btn_h = math.floor(54 * scale)
         local actions = {
@@ -1791,7 +1874,7 @@ function Frame:_paint_profiles(bb, L)
                     * (action_w + math.floor(14 * scale)),
                 y = btn_y, w = action_w, h = btn_h,
             }, action.label, false, action.fn,
-                math.floor(24 * scale))
+                math.floor(18 * scale))
         end
         y = y + row_h
     end
@@ -1981,8 +2064,10 @@ local POWER_LABEL = {
 function Frame:_settings_rows()
     local st = self.settings
     local rows = {}
-    local function section(text)
-        rows[#rows + 1] = { section = text }
+    local function section(text, page_break)
+        rows[#rows + 1] = {
+            section = text, page_break_before = page_break,
+        }
     end
     local function row(label, value, action)
         rows[#rows + 1] = {
@@ -2119,7 +2204,7 @@ function Frame:_settings_rows()
     row("　キャッシュ破損検証", "実行", function()
         self:_verify_tile_cache()
     end)
-    section("情報")
+    section("情報", true)
     row("　バージョン・出典・利用条件", "開く", function()
         self.screen_id = "info"
         UIManager:setDirty(self, "full")
@@ -2128,51 +2213,61 @@ function Frame:_settings_rows()
 end
 
 function Frame:_paint_settings(bb, L)
-    local y = self:_header(bb, L, "設定")
-    y = self:_paint_notice(bb, L, y)
+    local y0 = self:_header(bb, L, "設定")
+    y0 = self:_paint_notice(bb, L, y0)
     local scale = L.scale
-    local row_h = math.floor(66 * scale)
+    local row_h = math.floor(60 * scale)
     local rows = self:_settings_rows()
     local per_page = math.max(1, math.floor(
-        (L.content_h - y - math.floor(90 * scale)) / row_h))
+        (L.content_h - y0 - math.floor(90 * scale)) / row_h))
+    -- ページ分割：情報セクションは新しいページから始める。
+    local pages_list = { {} }
+    for _, row in ipairs(rows) do
+        local cur = pages_list[#pages_list]
+        if (row.page_break_before and #cur > 0)
+                or #cur >= per_page then
+            pages_list[#pages_list + 1] = {}
+            cur = pages_list[#pages_list]
+        end
+        cur[#cur + 1] = row
+    end
+    local pages = #pages_list
     self.settings_page = self.settings_page or 1
-    local pages = math.max(1, math.ceil(#rows / per_page))
     if self.settings_page > pages then
         self.settings_page = pages
     end
-    local first = (self.settings_page - 1) * per_page + 1
-    for i = first, math.min(#rows, first + per_page - 1) do
-        local row = rows[i]
+    local y = y0
+    local text_size = math.floor(19 * scale)
+    for _, row in ipairs(pages_list[self.settings_page]) do
+        -- 箱で囲わず下線のみ。文字は下線より十分上に置く。
+        local underline_y = y + row_h - math.floor(8 * scale)
         if row.section then
             draw_text(bb, row.section, L.margin,
-                y + math.floor(16 * scale),
-                math.floor(26 * scale), true, DARK_GRAY)
-            bb:paintRect(L.margin, y + row_h - 4,
-                L.w - 2 * L.margin, 2, LIGHT_GRAY)
+                y + math.floor(6 * scale),
+                math.floor(18 * scale), true, DARK_GRAY)
+            bb:paintRect(L.margin, underline_y,
+                L.w - 2 * L.margin, 2, GRAY)
         else
             local rect = {
                 x = L.margin, y = y,
-                w = L.w - 2 * L.margin, h = row_h - 6,
+                w = L.w - 2 * L.margin, h = row_h,
             }
             if row.action then
-                bb:paintRect(rect.x, rect.y, rect.w, 2, LIGHT_GRAY)
-                bb:paintRect(rect.x, rect.y + rect.h - 2,
-                    rect.w, 2, LIGHT_GRAY)
-                bb:paintRect(rect.x, rect.y, 2, rect.h, LIGHT_GRAY)
-                bb:paintRect(rect.x + rect.w - 2, rect.y,
-                    2, rect.h, LIGHT_GRAY)
                 self:_add_button(rect, row.action)
             end
-            draw_fit(bb, row.label, L.margin + math.floor(16 * scale),
-                y + math.floor(14 * scale),
-                math.floor((L.w - 2 * L.margin) * 0.68),
-                math.floor(27 * scale), false, BLACK)
+            draw_fit(bb, row.label,
+                L.margin + math.floor(16 * scale),
+                y + math.floor(6 * scale),
+                math.floor((L.w - 2 * L.margin) * 0.62),
+                text_size, false, BLACK)
             local value = row.value or ""
-            local vd = text_dimen(value, math.floor(27 * scale), true)
+            local vd = text_dimen(value, text_size, true)
             draw_text(bb, value,
                 L.w - L.margin - math.floor(16 * scale) - vd.w,
-                y + math.floor(14 * scale),
-                math.floor(27 * scale), true, BLACK)
+                y + math.floor(6 * scale),
+                text_size, true, BLACK)
+            bb:paintRect(L.margin, underline_y,
+                L.w - 2 * L.margin, 1, LIGHT_GRAY)
         end
         y = y + row_h
     end
@@ -2209,13 +2304,13 @@ function Frame:_paint_info(bb, L)
         string.format("画面: %d x %d", L.w, L.h),
         "データ取得状態: " .. self:_fetch_status_text(),
     }
-    local size = math.floor(27 * scale)
+    local size = math.floor(19 * scale)
     for _, line in ipairs(lines) do
         if line ~= "" then
             draw_fit(bb, line, L.margin, y, L.w - 2 * L.margin,
                 size, false, BLACK)
         end
-        y = y + math.floor(44 * scale)
+        y = y + math.floor(36 * scale)
     end
     local back_rect = {
         x = L.margin, y = L.content_h - math.floor(96 * scale),
@@ -2234,7 +2329,8 @@ end
 
 function Frame:onTap(ges)
     local x, y = ges.pos.x, ges.pos.y
-    for _, button in ipairs(self.buttons) do
+    for i = #self.buttons, 1, -1 do
+        local button = self.buttons[i]
         if in_rect(x, y, button.rect) then
             button.action()
             return true

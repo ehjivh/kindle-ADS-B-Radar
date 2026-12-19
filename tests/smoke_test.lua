@@ -6,6 +6,7 @@ package.path = "adsbradar.koplugin/?.lua;" .. package.path
 
 local scheduled = {}
 local shown = {}
+local drawn_texts = {} -- {text=, size=} の記録（切り詰め検証用）
 
 local function make_bb()
     local bb = { rects = 0 }
@@ -119,7 +120,11 @@ package.preload["ui/widget/textwidget"] = function()
             h = self.face.size,
         }
     end
-    function TW:paintTo(bb, x, y) end
+    function TW:paintTo(bb, x, y)
+        drawn_texts[#drawn_texts + 1] = {
+            text = self.text, size = self.face.size, x = x, y = y,
+        }
+    end
     function TW:free() end
     return TW
 end
@@ -310,6 +315,15 @@ if tile_bytes then
     local tiles = frame:_map_update_targets("current")
     check("map targets", #tiles == 52, #tiles)
     frame:_start_map_update(tiles)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local progress_seen = false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("地図を更新中", 1, true) then
+            progress_seen = true
+        end
+    end
+    check("map progress banner paints", progress_seen)
     run_scheduled(300)
     check("map update done", frame.map_update == nil)
     check("notice set", frame.notice ~= nil, frame.notice)
@@ -331,6 +345,51 @@ if tile_bytes then
 else
     print("SKIP: no fixture tile for map update smoke")
 end
+
+-- 文字の切り詰め検証（2026-12-19実機確認の再発防止）：
+-- レンジボタン・出典・選択中情報が省略記号なしで描かれること。
+frame.screen_id = "radar"
+drawn_texts = {}
+frame:paintTo(make_bb(), 0, 0)
+local function drawn_exact(text)
+    for _, d in ipairs(drawn_texts) do
+        if d.text == text then return d end
+    end
+    return nil
+end
+check("range button not truncated",
+    drawn_exact("10 km") ~= nil
+    and drawn_exact("200 km") ~= nil)
+check("range button font small",
+    drawn_exact("10 km").size <= 19, drawn_exact("10 km").size)
+check("credit map not truncated", drawn_exact(
+    "地図: 国土地理院 最適化ベクトルタイル（加工）") ~= nil)
+check("credit adsb not truncated",
+    drawn_exact("航空機: adsb.fi Open Data") ~= nil)
+check("credit font small", drawn_exact(
+    "航空機: adsb.fi Open Data").size <= 13)
+local ellipsis = 0
+for _, d in ipairs(drawn_texts) do
+    if d.text:find("…", 1, true)
+            and not d.text:find("取得中", 1, true)
+            and not d.text:find("生成中", 1, true) then
+        ellipsis = ellipsis + 1
+    end
+end
+check("no truncation ellipsis on radar", ellipsis == 0, ellipsis)
+-- 設定：情報セクションが新しいページから始まること。
+frame.screen_id = "settings"
+frame.settings_page = 1
+drawn_texts = {}
+frame:paintTo(make_bb(), 0, 0)
+check("info not on settings page 1",
+    drawn_exact("情報") == nil)
+frame.settings_page = 99
+drawn_texts = {}
+frame:paintTo(make_bb(), 0, 0)
+check("info on last settings page",
+    drawn_exact("情報") ~= nil
+    and drawn_exact("　バージョン・出典・利用条件") ~= nil)
 
 -- 閉じると回転が復元され、タイマーが止まる。
 frame:close()
