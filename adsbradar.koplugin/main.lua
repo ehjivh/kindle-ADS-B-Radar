@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.2（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.3（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.1.2"
+local VERSION = "1.1.3"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -4199,6 +4199,10 @@ function Frame:_maybe_queue_nearby_routes(iata, cached, displayed)
     end)
 end
 
+-- 空港タブ（発着表／近傍推定）。上部は空港名と操作ボタン
+-- だけとし、一覧はタイトル行付きの表で表示する。推定表示や
+-- APIについての注意書き、取得時刻・照会回数は画面下部
+-- （下部タブの直上）へまとめる。
 function Frame:_paint_airport(bb, L)
     if self.airport_view == "select" then
         self:_paint_airport_select(bb, L)
@@ -4209,7 +4213,6 @@ function Frame:_paint_airport(bb, L)
     local name = self:_airport_name(iata)
     local y = self:_header(bb, L,
         "空港発着：" .. iata .. (name and (" " .. name) or ""))
-    y = self:_paint_notice(bb, L, y)
     local cached = self.airport_cache[iata]
     local mode = cached and cached.mode or self.airport_mode
         or ((self:_airport_api_enabled()
@@ -4265,117 +4268,211 @@ function Frame:_paint_airport(bb, L)
         self:_fetch_airport(true)
     end, math.floor(18 * scale))
     y = y + btn_h + math.floor(18 * scale)
-    -- 方式と取得状態。
-    local status_size = math.floor(16 * scale)
+
+    -- 下部の注意書き（方式の説明、取得時刻、照会回数など）。
+    local note_lines = {}
+    if self.notice then
+        note_lines[#note_lines + 1] = {
+            text = self.notice, bold = false, color = DARK_GRAY,
+        }
+    end
     if mode == "nearby" then
         local api_off = self:_airlabs_key() ~= nil
             and not self:_airport_api_enabled()
-        draw_fit(bb,
-            (api_off and "推定表示（API利用OFF）"
+        note_lines[#note_lines + 1] = {
+            text = (api_off and "推定表示（API利用OFF）"
                 or "推定表示（APIキー未設定）")
-            .. "：adsb.fi近傍推定。時刻表・遅延は分からない。",
-            L.margin, y, L.w - 2 * L.margin,
-            status_size, true, BLACK)
-        y = y + math.floor(32 * scale)
-        draw_fit(bb,
-            api_off
+                .. "：adsb.fi近傍推定。時刻表・遅延は分からない。",
+            bold = true, color = BLACK,
+        }
+        note_lines[#note_lines + 1] = {
+            text = api_off
                 and "設定→取得・電源で「AirLabs API を使う」"
                     .. "をONにすると発着表になる。"
                 or "airlabs.coで無料キーを取得し、"
                     .. "koreader/settings/adsbradar/"
                     .. "airlabs_key.txt へ置くと発着表になる。",
-            L.margin, y, L.w - 2 * L.margin,
-            status_size, false, DARK_GRAY)
-        y = y + math.floor(36 * scale)
+            bold = false, color = DARK_GRAY,
+        }
     else
         local fetched = cached and string.format(
             "取得 %s", os.date("%H:%M:%S", cached.at))
             or "未取得"
-        draw_fit(bb, string.format(
-            "AirLabs発着表　%s　照会 %d回（このセッション）",
-            fetched, self.airport_query_count),
-            L.margin, y, L.w - 2 * L.margin,
-            status_size, false, DARK_GRAY)
-        y = y + math.floor(36 * scale)
+        note_lines[#note_lines + 1] = {
+            text = string.format(
+                "AirLabs発着表（出典：AirLabs）　%s　"
+                .. "照会 %d回（このセッション）",
+                fetched, self.airport_query_count),
+            bold = false, color = DARK_GRAY,
+        }
     end
-    if self.airport_state == "fetching" then
-        draw_text(bb, "取得中…", L.margin,
-            y + math.floor(12 * scale),
-            math.floor(20 * scale), false, DARK_GRAY)
-        return
-    end
-    if self.airport_state == "offline"
-            or self.airport_state == "failed" then
-        if not cached then
-            draw_fit(bb, "取得できない："
+    local has_cache = cached ~= nil
+    if (self.airport_state == "offline"
+            or self.airport_state == "failed") and has_cache then
+        note_lines[#note_lines + 1] = {
+            text = "更新失敗（前回結果を表示）："
                 .. tostring(self.airport_error or "不明"),
-                L.margin, y + math.floor(12 * scale),
+            bold = false, color = DARK_GRAY,
+        }
+    end
+    local note_line_h = math.floor(27 * scale)
+    local notes_h = #note_lines * note_line_h
+        + math.floor(10 * scale)
+    local notes_top = L.content_h - notes_h
+    local function draw_notes()
+        bb:paintRect(L.margin, notes_top,
+            L.w - 2 * L.margin, 1, GRAY)
+        local note_y = notes_top + math.floor(8 * scale)
+        for _, line in ipairs(note_lines) do
+            draw_fit(bb, line.text, L.margin, note_y,
                 L.w - 2 * L.margin,
-                math.floor(19 * scale), false, BLACK)
-            return
+                math.floor(16 * scale), line.bold, line.color)
+            note_y = note_y + note_line_h
         end
-        draw_fit(bb, "更新失敗（前回結果を表示）："
-            .. tostring(self.airport_error or "不明"),
-            L.margin, y, L.w - 2 * L.margin,
-            status_size, false, DARK_GRAY)
-        y = y + math.floor(34 * scale)
     end
-    if not cached then
-        draw_text(bb, "まだ取得していない。", L.margin,
-            y + math.floor(12 * scale),
-            math.floor(19 * scale), false, DARK_GRAY)
-        return
+
+    -- 表の列定義。幅は表全体に対する割合で持ち、解像度が
+    -- 変わっても相対配置を保つ。
+    local columns
+    if mode == "nearby" then
+        columns = {
+            { label = "便名", frac = 0.22 },
+            { label = "経路", frac = 0.24 },
+            { label = "距離", frac = 0.16 },
+            { label = "高度", frac = 0.19 },
+            { label = "速度", frac = 0.19 },
+        }
+    elseif self.airport_direction == "arr" then
+        columns = {
+            { label = "時刻", frac = 0.11 },
+            { label = "便名", frac = 0.18 },
+            { label = "出発地", frac = 0.30 },
+            { label = "状態", frac = 0.17 },
+            { label = "ターミナル・ゲート・手荷物",
+                frac = 0.24 },
+        }
+    else
+        columns = {
+            { label = "時刻", frac = 0.11 },
+            { label = "便名", frac = 0.18 },
+            { label = "行先", frac = 0.30 },
+            { label = "状態", frac = 0.17 },
+            { label = "ターミナル・ゲート", frac = 0.24 },
+        }
     end
-    -- 一覧本体。
-    local row_h = math.floor(52 * scale)
-    local rows_bottom = L.content_h - math.floor(96 * scale)
+    local table_x = L.margin
+    local table_w = L.w - 2 * L.margin
+    local col_x = table_x
+    for i, col in ipairs(columns) do
+        col.x = col_x
+        if i == #columns then
+            col.w = table_x + table_w - col_x
+        else
+            col.w = math.floor(table_w * col.frac)
+        end
+        col_x = col_x + col.w
+    end
+    local cell_pad = math.floor(12 * scale)
+    local header_h = math.floor(42 * scale)
+    local row_h = math.floor(48 * scale)
+    local table_top = y
+    local rows_top = table_top + header_h
+    -- ページ送りは注意書きの直上に置く。
+    local pager_h = math.floor(64 * scale)
+    local pager_y = notes_top - pager_h - math.floor(8 * scale)
+    local rows_bottom = pager_y - math.floor(8 * scale)
     local per_page = math.max(1,
-        math.floor((rows_bottom - y) / row_h))
-    local items
-    if mode == "airlabs" then
+        math.floor((rows_bottom - rows_top) / row_h))
+
+    -- 一覧本体と、表示できない場合の文言。
+    local items, message
+    if self.airport_state == "fetching" then
+        message = "取得中…"
+    elseif (self.airport_state == "offline"
+            or self.airport_state == "failed")
+            and not has_cache then
+        message = "取得できない："
+            .. tostring(self.airport_error or "不明")
+    elseif not has_cache then
+        message = "まだ取得していない。"
+    elseif mode == "airlabs" then
         local entry = cached[self.airport_direction]
         if entry and entry.error then
-            draw_fit(bb, "取得できない：" .. entry.error,
-                L.margin, y + math.floor(12 * scale),
-                L.w - 2 * L.margin,
-                math.floor(19 * scale), false, BLACK)
-            return
+            message = "取得できない：" .. entry.error
+        else
+            items = entry and entry.flights or {}
         end
-        items = entry and entry.flights or {}
     else
         items = cached.nearby
             and cached.nearby[self.airport_direction] or {}
     end
-    if #items == 0 then
-        draw_text(bb,
-            mode == "airlabs"
-                and "対象の便がない（取得範囲は現在時刻周辺）。"
-                or "対象の機体がない。",
-            L.margin, y + math.floor(12 * scale),
+    if items and #items == 0 then
+        message = mode == "airlabs"
+            and "対象の便がない（取得範囲は現在時刻周辺）。"
+            or "対象の機体がない。"
+        items = nil
+    end
+
+    local pages, first, displayed_count = 1, 1, 0
+    if items then
+        pages = math.max(1, math.ceil(#items / per_page))
+        if self.airport_page > pages then
+            self.airport_page = pages
+        end
+        first = (self.airport_page - 1) * per_page + 1
+        displayed_count = math.min(per_page, #items - first + 1)
+        if mode == "nearby" then
+            local displayed = {}
+            for i = first, first + displayed_count - 1 do
+                displayed[#displayed + 1] = items[i]
+            end
+            self:_maybe_queue_nearby_routes(
+                iata, cached, displayed)
+        end
+    end
+
+    -- タイトル行。どのページでも表の先頭に固定する。
+    bb:paintRect(table_x, table_top, table_w, header_h,
+        LIGHT_GRAY)
+    bb:paintRect(table_x, table_top, table_w, 2, BLACK)
+    bb:paintRect(table_x, rows_top - 2, table_w, 2, BLACK)
+    local table_h = header_h
+        + math.max(displayed_count, 1) * row_h
+    for _, col in ipairs(columns) do
+        bb:paintRect(col.x, table_top, 1, table_h, GRAY)
+    end
+    bb:paintRect(table_x + table_w - 1, table_top, 1,
+        table_h, GRAY)
+    local header_size = math.floor(17 * scale)
+    for _, col in ipairs(columns) do
+        draw_fit(bb, col.label, col.x + cell_pad,
+            table_top + math.floor(8 * scale),
+            col.w - 2 * cell_pad, header_size, true, BLACK)
+    end
+
+    if message then
+        draw_fit(bb, message, table_x + cell_pad,
+            rows_top + math.floor(10 * scale),
+            table_w - 2 * cell_pad,
             math.floor(19 * scale), false, DARK_GRAY)
+        bb:paintRect(table_x, rows_top + row_h - 1,
+            table_w, 1, LIGHT_GRAY)
+        draw_notes()
         return
     end
-    local pages = math.max(1, math.ceil(#items / per_page))
-    if self.airport_page > pages then
-        self.airport_page = pages
-    end
-    local first = (self.airport_page - 1) * per_page + 1
-    if mode == "nearby" then
-        local displayed = {}
-        for i = first,
-                math.min(#items, first + per_page - 1) do
-            displayed[#displayed + 1] = items[i]
-        end
-        self:_maybe_queue_nearby_routes(iata, cached, displayed)
-    end
+
     local row_size = math.floor(18 * scale)
-    for i = first, math.min(#items, first + per_page - 1) do
+    local function cell(col, text, text_y, bold, color)
+        draw_fit(bb, text, col.x + cell_pad, text_y,
+            col.w - 2 * cell_pad, row_size, bold, color)
+    end
+    local row_y = rows_top
+    for i = first, first + displayed_count - 1 do
         local item = items[i]
         local rect = {
-            x = L.margin, y = y,
-            w = L.w - 2 * L.margin, h = row_h,
+            x = table_x, y = row_y, w = table_w, h = row_h,
         }
-        local text_y = y + math.floor(6 * scale)
+        local text_y = row_y + math.floor(8 * scale)
         if mode == "airlabs" then
             local flight = item
             self:_add_button(rect, function()
@@ -4383,21 +4480,18 @@ function Frame:_paint_airport(bb, L)
             end)
             local time_text = AirLabs.display_time(
                 flight, self.airport_direction)
-            draw_text(bb, time_text or "--:--", L.margin,
-                text_y, row_size, true, BLACK)
+            cell(columns[1], time_text or "--:--",
+                text_y, true, BLACK)
             local flight_label = flight.flight_iata or "便名不明"
             if flight.codeshare then
                 flight_label = flight_label .. "（共同運航）"
             end
-            draw_fit(bb, flight_label,
-                L.margin + math.floor(150 * scale), text_y,
-                math.floor(300 * scale), row_size, false, BLACK)
+            cell(columns[2], flight_label, text_y, false, BLACK)
             local other = flight.other_iata or "?"
             local other_name = self:_airport_name(other)
-            draw_fit(bb,
+            cell(columns[3],
                 other .. (other_name and (" " .. other_name) or ""),
-                L.margin + math.floor(470 * scale), text_y,
-                math.floor(430 * scale), row_size, false, BLACK)
+                text_y, false, BLACK)
             local status_text = flight.status_ja
             local status_bold = false
             if flight.delay_min and flight.delay_min > 0 then
@@ -4405,9 +4499,7 @@ function Frame:_paint_airport(bb, L)
                     math.floor(flight.delay_min))
                 status_bold = true
             end
-            draw_fit(bb, status_text,
-                L.margin + math.floor(920 * scale), text_y,
-                math.floor(220 * scale), row_size,
+            cell(columns[4], status_text, text_y,
                 status_bold, BLACK)
             local gate_text = ""
             if self.airport_direction == "arr" then
@@ -4422,10 +4514,8 @@ function Frame:_paint_airport(bb, L)
                     .. " G" .. (flight.dep_gate or "-")
             end
             if gate_text ~= "" then
-                draw_fit(bb, gate_text,
-                    L.margin + math.floor(1150 * scale), text_y,
-                    L.w - 2 * L.margin - math.floor(1150 * scale),
-                    row_size, false, DARK_GRAY)
+                cell(columns[5], gate_text, text_y,
+                    false, DARK_GRAY)
             end
         else
             local ac = item
@@ -4434,29 +4524,24 @@ function Frame:_paint_airport(bb, L)
             end)
             local label = Adsb.clean_callsign(ac.callsign)
                 or ac.registration or ac.hex
-            draw_fit(bb, label, L.margin, text_y,
-                math.floor(300 * scale), row_size, true, BLACK)
-            draw_fit(bb, self:_nearby_route_text(ac),
-                L.margin + math.floor(320 * scale), text_y,
-                math.floor(300 * scale), row_size, false, BLACK)
-            draw_text(bb, string.format("%.1f km", ac.dist_km),
-                L.margin + math.floor(650 * scale), text_y,
-                row_size, false, BLACK)
-            draw_text(bb,
+            cell(columns[1], label, text_y, true, BLACK)
+            cell(columns[2], self:_nearby_route_text(ac),
+                text_y, false, BLACK)
+            cell(columns[3],
+                string.format("%.1f km", ac.dist_km),
+                text_y, false, BLACK)
+            cell(columns[4],
                 ac.alt_ft and string.format("%d ft",
                     math.floor(ac.alt_ft + 0.5)) or "高度不明",
-                L.margin + math.floor(860 * scale), text_y,
-                row_size, false, BLACK)
-            draw_text(bb,
+                text_y, false, BLACK)
+            cell(columns[5],
                 ac.gs_kt and string.format("%d kt",
                     math.floor(ac.gs_kt + 0.5)) or "速度不明",
-                L.margin + math.floor(1120 * scale), text_y,
-                row_size, false, BLACK)
+                text_y, false, BLACK)
         end
-        bb:paintRect(L.margin,
-            y + row_h - math.floor(8 * scale),
-            L.w - 2 * L.margin, 1, LIGHT_GRAY)
-        y = y + row_h
+        bb:paintRect(table_x, row_y + row_h - 1,
+            table_w, 1, LIGHT_GRAY)
+        row_y = row_y + row_h
     end
     if pages > 1 then
         self:_paint_pager(bb, L, self.airport_page, pages,
@@ -4464,10 +4549,10 @@ function Frame:_paint_airport(bb, L)
                 self:_cancel_route_query(false)
                 self.airport_page = page
                 UIManager:setDirty(self, "full")
-            end)
+            end, pager_y)
     end
+    draw_notes()
 end
-
 function Frame:_paint_airport_select(bb, L)
     local scale = L.scale
     local y = self:_header(bb, L, "空港を選ぶ")
@@ -4605,9 +4690,12 @@ function Frame:_paint_selector(bb, L)
     end
 end
 
-function Frame:_paint_pager(bb, L, page, pages, on_page)
+-- ページ送り。pager_yを指定した場合はその位置へ描く
+-- （空港タブでは下部の注意書きの直上に置くため）。
+function Frame:_paint_pager(bb, L, page, pages, on_page, pager_y)
     local btn_h = math.floor(64 * L.scale)
-    local y = L.content_h - btn_h - math.floor(16 * L.scale)
+    local y = pager_y
+        or (L.content_h - btn_h - math.floor(16 * L.scale))
     local btn_w = math.floor(220 * L.scale)
     if page > 1 then
         self:_draw_button(bb, L,

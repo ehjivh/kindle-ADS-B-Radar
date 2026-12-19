@@ -1365,10 +1365,27 @@ do
         and text_seen("出発推定") == nil
         and text_seen("ft/min") == nil
         and text_seen("昇降率") == nil)
+    -- 表のタイトル行が列名を持ち、行より上にある。
+    local hdr_route = drawn_exact("経路")
+    local hdr_dist = drawn_exact("距離")
+    check("airport nearby table header",
+        drawn_exact("便名") ~= nil
+        and hdr_route ~= nil and hdr_dist ~= nil
+        and drawn_exact("高度") ~= nil
+        and drawn_exact("速度") ~= nil
+        and hdr_route.x < hdr_dist.x
+        and hdr_route.y < text_seen("ANA123").y)
+    -- 注意書きは表より下（画面下部）にある。
+    check("airport nearby notes at bottom",
+        text_seen("推定表示（APIキー未設定）").y
+            > text_seen("ANA123").y
+        and text_seen("推定表示（APIキー未設定）").y > 800
+        and text_seen("airlabs_key.txt").y
+            > text_seen("推定表示（APIキー未設定）").y)
     -- 行タップで便詳細へ（追跡中機体として扱う）。
     local row_button = nil
     for _, b in ipairs(frame.buttons) do
-        if b.rect.y > 200 and b.rect.h == 52
+        if b.rect.y > 200 and b.rect.h == 48
                 and b.rect.w > 1000 then
             row_button = b
             break
@@ -1405,6 +1422,17 @@ do
         and text_seen("17:40") ~= nil
         and text_seen("遅延 +30分") ~= nil
         and text_seen("手荷物2") ~= nil)
+    check("airport airlabs table header",
+        drawn_exact("時刻") ~= nil
+        and drawn_exact("便名") ~= nil
+        and drawn_exact("出発地") ~= nil
+        and drawn_exact("状態") ~= nil
+        and drawn_exact("ターミナル・ゲート・手荷物") ~= nil
+        and drawn_exact("時刻").y < text_seen("JL456").y)
+    check("airport airlabs notes at bottom",
+        text_seen("AirLabs発着表").y > text_seen("JL456").y
+        and text_seen("AirLabs発着表").y > 800
+        and text_seen("照会") ~= nil)
     check("airport key never drawn",
         text_seen("TESTKEY") == nil)
     -- キャッシュ内では再照会しない。
@@ -1427,9 +1455,13 @@ do
         text_seen("NH123") ~= nil
         and text_seen("19:25") ~= nil
         and text_seen("遅延 +25分") ~= nil)
+    check("airport airlabs departure header",
+        drawn_exact("行先") ~= nil
+        and drawn_exact("ターミナル・ゲート") ~= nil
+        and drawn_exact("行先").y < text_seen("NH123").y)
     local dep_button = nil
     for _, b in ipairs(frame.buttons) do
-        if b.rect.y > 200 and b.rect.h == 52
+        if b.rect.y > 200 and b.rect.h == 48
                 and b.rect.w > 1000 then
             dep_button = b
             break
@@ -1721,7 +1753,7 @@ do
         and text_seen("照会中") == nil)
     local row_button = nil
     for _, b in ipairs(frame.buttons) do
-        if b.rect.y > 200 and b.rect.h == 52
+        if b.rect.y > 200 and b.rect.h == 48
                 and b.rect.w > 1000 then
             row_button = b
             break
@@ -1803,6 +1835,19 @@ do
         end
     end
     check("dark airport text white", dark_airport_white)
+    local dark_header_white, dark_header_bg = false, false
+    for _, d in ipairs(drawn_texts) do
+        if d.text == "便名" and d.fgcolor == 15 then
+            dark_header_white = true
+        end
+    end
+    for _, r in ipairs(dark_airport_bb.rect_list) do
+        if r.h == 42 and r.w > 1000 and r.color == 4 then
+            dark_header_bg = true
+        end
+    end
+    check("dark airport table header inverted",
+        dark_header_white and dark_header_bg)
     frame.screen_id = "settings"
     drawn_texts = {}
     local dark_settings_bb = make_bb()
