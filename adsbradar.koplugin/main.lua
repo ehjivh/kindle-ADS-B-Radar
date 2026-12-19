@@ -45,7 +45,7 @@ local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
 
 local Screen = Device.screen
-local VERSION = "0.3.1"
+local VERSION = "0.3.2"
 
 local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
@@ -757,12 +757,22 @@ end
 -- 空港JSONの探索先。正規の配置先を最優先とし、置き場所を
 -- 間違えた場合にも拾えるよう、プラグインフォルダ内、
 -- koreader直下、settings直下も探す（2026-12-19実機報告）。
--- ファイル名の揺れ（.txt等）は自動では拾わない。
+-- 正規フォルダ内のファイル名の揺れ（Windowsで拡張子が隠れて
+-- 付く.txtや二重拡張子、airports.json）も拾い、読めた場合は
+-- 配置場所として状態表示に含める。正規名への改名を促すため
+-- canonicalにはしない。
 function Frame:_airports_candidates()
     local base = DataStorage:getFullDataDir()
+    local canonical = self:_airports_path()
     return {
-        { path = self:_airports_path(),
+        { path = canonical,
             label = "正規の配置先", canonical = true },
+        { path = canonical .. ".txt",
+            label = "正規フォルダ内（.txt付き）" },
+        { path = canonical .. ".json",
+            label = "正規フォルダ内（二重拡張子）" },
+        { path = data_dir() .. "/airports.json",
+            label = "正規フォルダ内（airports.json）" },
         { path = base
                 .. "/plugins/adsbradar.koplugin/airports_jp.json",
             label = "プラグインフォルダ内" },
@@ -773,29 +783,76 @@ function Frame:_airports_candidates()
     }
 end
 
+-- 空港データ読み込みの診断記録。未配置・破損の切り分けを
+-- 本人の目視確認に頼らないため、探索先ごとの有無と容量、
+-- 正規フォルダ内の実ファイル一覧をairports_diag.txtへ残す。
+-- 個人情報は含めない。書き込み失敗は無視する。
+function Frame:_write_airports_diag(lines)
+    local dir = data_dir()
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = "正規フォルダ内の実ファイル一覧: " .. dir
+    local names = list_dir(dir)
+    table.sort(names)
+    if #names == 0 then
+        lines[#lines + 1] = "  （空、またはフォルダが無い）"
+    end
+    for _, name in ipairs(names) do
+        local size = file_size(dir .. "/" .. name)
+        lines[#lines + 1] = string.format("  %s (%s)",
+            name, size and (size .. " bytes") or "容量不明")
+    end
+    self.airports_diag_lines = lines
+    pcall(write_file_atomic,
+        dir .. "/airports_diag.txt",
+        table.concat(lines, "\n") .. "\n")
+end
+
 -- 空港データを読み込む。未配置・破損ではオーバーレイを黙って
 -- 無効にし、状態を設定画面と情報画面で示す。ファイルは
 -- 上書きも削除もしない。読めた場所を記録し、正規でない
 -- 場合は状態表示に含める。
 function Frame:_load_airports()
     local found_corrupt = false
+    local diag = {
+        "adsbradar 空港データ読み込み診断 v" .. VERSION,
+        "時刻: " .. os.date("%Y-%m-%d %H:%M:%S"),
+        "期待配置先: " .. self:_airports_path(),
+        "探索先:",
+    }
     for _, candidate in ipairs(self:_airports_candidates()) do
+        local size = file_size(candidate.path)
         local text = read_file(candidate.path)
         if text then
             local decoded = Profiles.json_decode(text)
             local data, err = Airports.parse(decoded)
             if data then
+                diag[#diag + 1] = string.format(
+                    "  [読込成功] %s (%s bytes) %s",
+                    candidate.path, tostring(size),
+                    candidate.label)
+                diag[#diag + 1] = string.format(
+                    "結果: ready（%d件）", #data.airports)
                 self.airports = data
                 self.airports_state = "ready"
                 self.airports_source = candidate.label
                 self.airports_source_canonical =
                     candidate.canonical or false
                 self.airports_found_path = candidate.path
+                self:_write_airports_diag(diag)
                 return
             end
+            diag[#diag + 1] = string.format(
+                "  [破損] %s (%s bytes): %s",
+                candidate.path, tostring(size),
+                tostring(err))
             logger.warn("adsbradar: airports_jp.json corrupt:",
                 candidate.path, err)
             found_corrupt = true
+        else
+            diag[#diag + 1] = string.format(
+                "  [無し] %s (%s)", candidate.path,
+                size and (size .. " bytesあるが読めない")
+                    or "ファイルが無い")
         end
     end
     self.airports = nil
@@ -803,6 +860,8 @@ function Frame:_load_airports()
     self.airports_source_canonical = false
     self.airports_found_path = nil
     self.airports_state = found_corrupt and "corrupt" or "missing"
+    diag[#diag + 1] = "結果: " .. self.airports_state
+    self:_write_airports_diag(diag)
 end
 
 -- 設定画面の状態行に出す文言。未配置時は期待する配置先の
@@ -1747,8 +1806,12 @@ end
 --
 -- releases/latestを確認し、新しい版があれば確認ダイアログを
 -- 出してからzipアセットをダウンロードする。展開と版確認が
--- 成功するまで現在のプラグインには触れず、入れ替え時は旧版を
--- adsbradar.koplugin.bak へ退避する。設定・プロファイル・
+-- 成功するまで現在のプラグインには触れず、入れ替えは
+-- ディレクトリのrenameではなくコピーで行い、旧版を
+-- adsbradar.koplugin.bak へ退避する（KindleのFAT上では
+-- ディレクトリのrenameが失敗したため。2026-12-19実機）。
+-- 上書き途中で失敗した場合は退避から書き戻す。
+-- 設定・プロファイル・
 -- キャッシュ・空港データはプラグインフォルダ外にあるため残る。
 -- ダウンロードは同期リクエストであり、実行中の中止はできない
 -- （開始前の確認と、入れ替え前の閉鎖確認で代替する）。
@@ -1879,14 +1942,112 @@ function Frame:_apply_update_now(release)
     local tmp_dir = base .. "/adsbradar_update_tmp"
     local plugin_dir = base .. "/plugins/adsbradar.koplugin"
     local backup_dir = plugin_dir .. ".bak"
-    local function fail(message)
+    local function fail(message, note)
+        logger.warn("adsbradar: update failed:", message)
         UIManager:show(InfoMessage:new{
             text = "アップデートに失敗した。\n" .. message
-                .. "\n現在の版はそのままである。",
+                .. "\n" .. (note
+                    or "現在の版はそのままである。"),
         })
     end
     local function quote(path)
         return "'" .. path:gsub("'", "'\\''") .. "'"
+    end
+    -- シェルコマンドを実行し、成否と終了ステータスの説明を返す。
+    -- LuaJIT（Lua 5.1系）のos.executeはステータス数値を返し、
+    -- Lua 5.2以降は true／nil と終了コードを返すため両方を受ける。
+    local function shell(cmd)
+        local a, b, c = os.execute(cmd)
+        if a == true then
+            return true, "0"
+        end
+        if type(a) == "number" then
+            if a == 0 then
+                return true, "0"
+            end
+            local exit_code = math.floor(a / 256)
+            if exit_code > 0 and a % 256 == 0 then
+                return false, string.format(
+                    "終了コード%d（生ステータス%d）",
+                    exit_code, a)
+            end
+            return false, "ステータス" .. tostring(a)
+        end
+        return false, "終了コード" .. tostring(c or b or a)
+    end
+    local function is_dir(path)
+        local ok = shell("test -d " .. quote(path))
+        return ok
+    end
+    -- src直下の中身をdstへコピーする。ディレクトリのrenameは
+    -- KindleのFATファイルシステムで失敗した実績があるため
+    -- （2026-12-19実機、v0.3.0→v0.3.1）、入れ替えはすべて
+    -- コピーで行う。一括コピーが失敗した場合はファイル単位の
+    -- コピーへ落とす。
+    local copy_contents
+    copy_contents = function(src, dst)
+        local ok, status = shell(string.format(
+            "cp -rf %s %s",
+            quote(src .. "/."), quote(dst .. "/")))
+        if ok then
+            return true, nil
+        end
+        local detail = "一括コピー: " .. status
+        local mkdir_ok, mkdir_status = shell(
+            "mkdir -p " .. quote(dst))
+        if not mkdir_ok then
+            return false, detail .. "／mkdir: " .. mkdir_status
+        end
+        local failures = {}
+        for _, name in ipairs(list_dir(src)) do
+            local from = src .. "/" .. name
+            local to = dst .. "/" .. name
+            if is_dir(from) then
+                local sub_ok, sub_detail =
+                    copy_contents(from, to)
+                if not sub_ok then
+                    failures[#failures + 1] =
+                        name .. "（" .. tostring(sub_detail)
+                        .. "）"
+                end
+            else
+                local cp_ok, cp_status = shell(string.format(
+                    "cp -f %s %s", quote(from), quote(to)))
+                if not cp_ok then
+                    failures[#failures + 1] =
+                        name .. "（" .. cp_status .. "）"
+                end
+            end
+        end
+        if #failures > 0 then
+            return false, detail .. "／個別コピー失敗: "
+                .. table.concat(failures, "、")
+        end
+        return true, nil
+    end
+    -- dst直下にあってsrc直下に無い.luaファイルを消す。
+    -- 旧版にだけあったモジュールが残って読み込まれるのを防ぐ。
+    -- .lua以外は利用者のファイルの可能性があるため触れない。
+    local function remove_stale_lua(src, dst)
+        local keep = {}
+        for _, name in ipairs(list_dir(src)) do
+            keep[name] = true
+        end
+        for _, name in ipairs(list_dir(dst)) do
+            if not keep[name] and name:match("%.lua$") then
+                local ok, err = os.remove(dst .. "/" .. name)
+                if not ok then
+                    logger.warn(
+                        "adsbradar: stale file not removed:",
+                        dst .. "/" .. name, err)
+                end
+            end
+        end
+    end
+    local function meta_version(dir)
+        local text = read_file(dir .. "/_meta.lua")
+        if not text then return nil end
+        return text:match('version%s*=%s*"([^"]+)"')
     end
     -- ダウンロードと容量確認。ここまでは現在の版に触れない。
     local body, code, err = https_get(release.asset_url, nil, 60)
@@ -1913,10 +2074,24 @@ function Frame:_apply_update_now(release)
     file:write(body)
     file:close()
     -- 一時領域へ展開する（astroframeと同じくunzipコマンドを使う）。
-    os.execute(string.format(
-        "rm -rf %s && mkdir -p %s && unzip -o -q %s -d %s",
-        quote(tmp_dir), quote(tmp_dir),
+    -- FAT上では権限まわりの警告でunzipが非ゼロ終了しても
+    -- 展開自体は成功することがあるため、成否は展開結果の
+    -- 実在で判定し、終了ステータスは記録と失敗表示に使う。
+    local prep_ok, prep_status = shell(string.format(
+        "rm -rf %s && mkdir -p %s",
+        quote(tmp_dir), quote(tmp_dir)))
+    if not prep_ok then
+        fail("一時領域を用意できない（" .. prep_status
+            .. "）。")
+        return
+    end
+    local unzip_ok, unzip_status = shell(string.format(
+        "unzip -o -q %s -d %s",
         quote(zip_path), quote(tmp_dir)))
+    if not unzip_ok then
+        logger.warn("adsbradar: unzip nonzero status:",
+            unzip_status)
+    end
     -- adsbradar.kopluginを探す：アセット形式では直下、
     -- ソースzipball形式では一段下にある。
     local found = nil
@@ -1934,13 +2109,12 @@ function Frame:_apply_update_now(release)
         end
     end
     if not found then
-        fail("展開できなかった（unzip不可の可能性がある）。")
+        fail("展開できなかった（unzip: " .. unzip_status
+            .. "）。")
         return
     end
     -- 展開した版が実際に新しいことを確認してから入れ替える。
-    local meta_text = read_file(found .. "/_meta.lua") or ""
-    local new_version = meta_text:match(
-        'version%s*=%s*"([^"]+)"')
+    local new_version = meta_version(found)
     if not new_version
             or not Update.is_newer(new_version, VERSION) then
         fail("展開した版が新しくない。")
@@ -1950,17 +2124,65 @@ function Frame:_apply_update_now(release)
         fail("閉じられたため中止した。")
         return
     end
-    os.execute("rm -rf " .. quote(backup_dir))
-    if not os.rename(plugin_dir, backup_dir) then
-        fail("現在のプラグインを退避できない。")
+    local old_version = meta_version(plugin_dir) or VERSION
+    -- 旧版をコピーで退避する。退避が確認できるまでは
+    -- 現在のプラグインに触れない。
+    shell("rm -rf " .. quote(backup_dir))
+    local backup_ok, backup_status = shell(string.format(
+        "cp -r %s %s", quote(plugin_dir), quote(backup_dir)))
+    if not backup_ok then
+        local mkdir_ok = shell("mkdir -p " .. quote(backup_dir))
+        if mkdir_ok then
+            local copy_ok, copy_detail =
+                copy_contents(plugin_dir, backup_dir)
+            if copy_ok then
+                backup_ok = true
+            else
+                backup_status = backup_status .. "／"
+                    .. tostring(copy_detail)
+            end
+        end
+    end
+    if not backup_ok
+            or not read_file(backup_dir .. "/_meta.lua")
+            or not read_file(backup_dir .. "/main.lua") then
+        fail("現在のプラグインを退避できない（"
+            .. tostring(backup_status) .. "）。")
         return
     end
-    if not os.rename(found, plugin_dir) then
-        os.rename(backup_dir, plugin_dir)
-        fail("新しいプラグインを配置できない。")
+    -- 上書き開始後の失敗では退避から書き戻す。
+    local function rollback(reason)
+        local copy_ok, copy_detail =
+            copy_contents(backup_dir, plugin_dir)
+        remove_stale_lua(backup_dir, plugin_dir)
+        if copy_ok
+                and meta_version(plugin_dir) == old_version
+                and read_file(plugin_dir .. "/main.lua") then
+            fail(reason)
+        else
+            fail(reason .. "／書き戻しにも失敗した（"
+                .. tostring(copy_detail) .. "）。",
+                "旧版は adsbradar.koplugin.bak に残してある。"
+                .. "手動で戻すこと。")
+        end
+    end
+    -- 新版を現在のフォルダへ上書きコピーする。
+    local apply_ok, apply_detail =
+        copy_contents(found, plugin_dir)
+    if not apply_ok then
+        rollback("新しいプラグインを配置できない（"
+            .. tostring(apply_detail) .. "）。")
         return
     end
-    os.execute("rm -rf " .. quote(tmp_dir))
+    remove_stale_lua(found, plugin_dir)
+    local main_text = read_file(plugin_dir .. "/main.lua")
+    if meta_version(plugin_dir) ~= new_version
+            or not main_text or #main_text == 0 then
+        rollback("配置後の確認に失敗した（版: "
+            .. tostring(meta_version(plugin_dir)) .. "）。")
+        return
+    end
+    shell("rm -rf " .. quote(tmp_dir))
     os.remove(zip_path)
     UIManager:show(InfoMessage:new{
         text = string.format(
@@ -4010,6 +4232,20 @@ function Frame:_paint_info(bb, L)
     if insert_at then
         for i = #path_lines, 1, -1 do
             table.insert(lines, insert_at + 1, path_lines[i])
+        end
+        if self.airports_state ~= "ready" then
+            local names = list_dir(data_dir())
+            table.sort(names)
+            local summary = "　フォルダ内: "
+                .. (#names > 0 and table.concat(names, ", ")
+                    or "（空）")
+                .. "／診断: airports_diag.txt"
+            local diag_lines = wrap_text(
+                summary, size, false, left_w, 3)
+            for i = #diag_lines, 1, -1 do
+                table.insert(lines,
+                    insert_at + 1 + #path_lines, diag_lines[i])
+            end
         end
     end
     local ly = y

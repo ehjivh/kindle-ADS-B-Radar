@@ -943,13 +943,30 @@ do
             "koreader直下", 1, true) ~= nil,
         frame:_airports_status_text())
     os.remove("/tmp/adsb_smoke/airports_jp.json")
-    -- ファイル名の揺れは拾わない。
+    -- ファイル名の揺れ（.txt付き）も拾い、配置場所を示す。
     write_file(airports_path .. ".txt", fixture_json)
     frame:_load_airports()
-    check("airports txt suffix not picked up",
-        frame.airports_state == "missing",
-        frame.airports_state)
+    check("airports txt suffix picked up with label",
+        frame.airports_state == "ready"
+        and frame.airports_source_canonical == false
+        and frame:_airports_status_text():find(
+            ".txt付き", 1, true) ~= nil,
+        frame:_airports_status_text())
     os.remove(airports_path .. ".txt")
+    -- 診断記録に探索先とフォルダ内一覧が残る。
+    frame:_load_airports()
+    local diag_f = io.open(
+        "/tmp/adsb_smoke/settings/adsbradar/airports_diag.txt",
+        "rb")
+    local diag_text = diag_f and diag_f:read("*a") or ""
+    if diag_f then diag_f:close() end
+    check("airports diag written",
+        frame.airports_state == "missing"
+        and diag_text:find("期待配置先", 1, true) ~= nil
+        and diag_text:find("正規フォルダ内の実ファイル一覧",
+            1, true) ~= nil
+        and diag_text:find("結果: missing", 1, true) ~= nil,
+        diag_text)
     write_file(airports_path, fixture_json)
     frame:_load_airports()
     check("airports restored canonical",
@@ -1103,6 +1120,10 @@ do
         "-- dummy old version\n")
     write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
         'return { version = "0.3.0" }\n')
+    -- 旧版にだけあるモジュールは更新後に消えるはずである。
+    write_file(
+        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/"
+        .. "adsbradar_old.lua", "-- stale module\n")
     os.execute("cd /tmp/adsb_update_src"
         .. " && zip -qr /tmp/adsb_update.zip adsbradar.koplugin")
     _G.update_zip_bytes = read_file("/tmp/adsb_update.zip")
@@ -1117,8 +1138,25 @@ do
         and update_confirm.text:find("v9.9.9", 1, true) ~= nil
         and update_confirm.text:find("空港表示", 1, true) ~= nil,
         update_confirm and update_confirm.text)
+    -- 実機（KindleのFAT）ではディレクトリのrenameが失敗し、
+    -- unzipも権限警告で非ゼロ終了した。どちらでも更新が
+    -- 成功することを確かめる。
+    local real_rename = os.rename
+    local real_execute = os.execute
+    os.rename = function()
+        return nil, "simulated rename failure", 13
+    end
+    os.execute = function(cmd)
+        if cmd:find("unzip", 1, true) then
+            real_execute(cmd)
+            return nil, "exit", 1
+        end
+        return real_execute(cmd)
+    end
     update_confirm.ok_callback()
     run_scheduled(20)
+    os.rename = real_rename
+    os.execute = real_execute
     local new_meta = read_file(
         "/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua")
     local backup_meta = read_file(
@@ -1134,6 +1172,51 @@ do
     check("update done message", last_shown() ~= nil
         and last_shown().text:find("再起動", 1, true) ~= nil,
         last_shown() and last_shown().text)
+    check("update removes stale module",
+        read_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/"
+            .. "adsbradar_old.lua") == nil
+        and read_file(
+            "/tmp/adsb_smoke/plugins/adsbradar.koplugin.bak/"
+            .. "adsbradar_old.lua") ~= nil)
+    -- 上書きコピーが失敗した場合は退避から書き戻され、
+    -- 現在の版がそのまま残ることを確かめる。
+    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/main.lua",
+        "-- dummy old version\n")
+    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
+        'return { version = "0.3.0" }\n')
+    os.execute("rm -rf /tmp/adsb_smoke/plugins/"
+        .. "adsbradar.koplugin.bak")
+    os.execute = function(cmd)
+        if cmd:find("cp ", 1, true)
+                and cmd:find("adsbradar_update_tmp", 1, true) then
+            return nil, "exit", 1
+        end
+        return real_execute(cmd)
+    end
+    frame:_apply_update({
+        tag = "v9.9.9",
+        asset_url = "https://github.com/ehjivh/"
+            .. "kindle-ADS-B-Radar/releases/download/v9.9.9/"
+            .. "adsbradar-v9.9.9.zip",
+        asset_size = _G.update_zip_size,
+    })
+    run_scheduled(20)
+    os.execute = real_execute
+    local rolled_meta = read_file(
+        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua")
+    check("update rollback keeps old version",
+        rolled_meta ~= nil
+        and rolled_meta:find("0.3.0", 1, true) ~= nil,
+        rolled_meta)
+    check("update rollback message", last_shown() ~= nil
+        and last_shown().text:find("配置できない", 1, true)
+            ~= nil
+        and last_shown().text:find(
+            "現在の版はそのままである", 1, true) ~= nil,
+        last_shown() and last_shown().text)
+    check("update rollback backup kept",
+        read_file("/tmp/adsb_smoke/plugins/"
+            .. "adsbradar.koplugin.bak/_meta.lua") ~= nil)
     _G.github_release_mode = "none"
 end
 
