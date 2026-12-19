@@ -43,6 +43,23 @@ function Background.key(profile, range_km, layer_sig, size_px)
         range_km, layer_sig, size_px)
 end
 
+-- キャッシュキーを分解する。{profile_id=, lat=, lon=,
+-- range_km=, layer_sig=, size_px=} またはnilを返す。
+-- プロファイル別キャッシュ管理と、更新タイルに影響される
+-- 背景だけの無効化に使う。
+function Background.parse_key(key)
+    if type(key) ~= "string" then return nil end
+    local id, lat, lon, range_km, sig, size = key:match(
+        "^([^|]+)|(-?[%d%.]+),(-?[%d%.]+)|(%d+)|([^|]*)|(%d+)$")
+    if not id then return nil end
+    return {
+        profile_id = id,
+        lat = tonumber(lat), lon = tonumber(lon),
+        range_km = tonumber(range_km),
+        layer_sig = sig, size_px = tonumber(size),
+    }
+end
+
 -- キーに対するファイルシステムで安全なファイル名（単純なハッシュ。衝突しても
 -- キーはファイルヘッダーに保存され読み込み時に検証されるため、
 -- 再生成の手間がかかるだけである）。

@@ -1,14 +1,15 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――Phase 2（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――Phase 3（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
 キャッシュする。航空機データはadsb.fiから取得する
 （個人・非商用利用のみ。施設での公開展示には使わない）。
 
-Phase 2の範囲：プロファイル、地図更新、レーダー、便詳細
-（高度履歴スパークラインとadsbdb推定経路）、設定。
-空港オーバーレイ、自己更新はない。
+Phase 3の範囲：プロファイル、地図更新（差分確認と容量上限）、
+レーダー、便詳細（高度履歴スパークラインとadsbdb推定経路）、
+空港・滑走路オーバーレイ（利用者が配置したOurAirports抽出JSON）、
+キャッシュ管理、GitHub Releasesによる自己更新、設定。
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -40,9 +41,11 @@ local TileCache = require("adsbradar_tilecache")
 local Background = require("adsbradar_background")
 local History = require("adsbradar_history")
 local Route = require("adsbradar_route")
+local Airports = require("adsbradar_airports")
+local Update = require("adsbradar_update")
 
 local Screen = Device.screen
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 
 local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
@@ -73,6 +76,7 @@ local DEFAULTS = {
     write_back_range = true,
     max_labels = 20,
     show_ground = true,
+    show_airports = true, -- 空港データ配置時のみ効く
     units = "ftkt", -- または"metric"
     layer_water = "auto", -- auto／on／off
     layer_admin = "auto",
@@ -132,17 +136,49 @@ local function shell_output(cmd)
     return out
 end
 
-local function dir_size_kb(dir)
-    local out = shell_output("du -sk '" .. dir:gsub("'", "'\\''") .. "'")
-    if not out then return nil end
-    return tonumber(out:match("^(%d+)"))
+-- ディレクトリ直下のファイル名一覧。無ければ空一覧。
+-- KOReader同梱のlfsを優先し、無ければlsコマンドへ落とす。
+local function list_dir(dir)
+    local names = {}
+    local ok, lfs = pcall(require, "libs/libkoreader-lfs")
+    if ok and lfs and lfs.dir then
+        local ok_dir, iter, state = pcall(lfs.dir, dir)
+        if ok_dir and iter then
+            for name in iter, state do
+                if name ~= "." and name ~= ".." then
+                    names[#names + 1] = name
+                end
+            end
+            return names
+        end
+    end
+    local out = shell_output(
+        "ls -1 '" .. dir:gsub("'", "'\\''") .. "'")
+    if out then
+        for name in out:gmatch("[^\n]+") do
+            names[#names + 1] = name
+        end
+    end
+    return names
 end
 
-local function dir_file_count(dir)
-    local out = shell_output(
-        "ls -1 '" .. dir:gsub("'", "'\\''") .. "' | wc -l")
-    if not out then return nil end
-    return tonumber(out:match("(%d+)"))
+local function file_size(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local size = f:seek("end")
+    f:close()
+    return size
+end
+
+-- バイト数の表示（KB／MB、1桁）。
+local function fmt_bytes(bytes)
+    if not bytes then return "不明" end
+    if bytes < 1024 then
+        return bytes .. "B"
+    elseif bytes < 1024 * 1024 then
+        return string.format("%.0fKB", bytes / 1024)
+    end
+    return string.format("%.1fMB", bytes / 1048576)
 end
 
 --------------------------------------------------------------------------
@@ -365,6 +401,110 @@ local function https_get(url, extra_headers, timeout_s)
     return nil, nil, "redirect loop"
 end
 
+--------------------------------------------------------------------------
+-- 推定経路照会用の非ブロッキングHTTPS
+--
+-- 同期リクエストでは照会中にタップを処理できず、戻る操作も
+-- 中止ボタンも効かない。そのため照会だけは、非ブロッキング
+-- ソケットとLuaSecのハンドシェイクをscheduleInポーリングで
+-- 少しずつ進め、各段の合間に中止フラグを確認する。
+-- トランスポートの各段は "done"／"wait"／"error" を返し、
+-- 受信段は "data"（第2戻り値が断片）／"closed" も返す。
+-- モジュールが無い、または段が即座に失敗した場合は、従来の
+-- 同期リクエストへフォールバックする（その間は中止できない）。
+--------------------------------------------------------------------------
+
+local function route_transport_factory(host, port)
+    local ok_sock, socket = pcall(require, "socket")
+    local ok_ssl, ssl = pcall(require, "ssl")
+    if not ok_sock or not socket or not socket.tcp
+            or not ok_ssl or not ssl or not ssl.wrap then
+        return nil
+    end
+    local tcp = socket.tcp()
+    if not tcp then return nil end
+    tcp:settimeout(0)
+    local conn = {
+        tcp = tcp, wrapped = nil, connect_started = false,
+        send_offset = 1,
+    }
+    function conn:connect_step()
+        if not self.connect_started then
+            self.connect_started = true
+            local ok, err = self.tcp:connect(host, port)
+            if ok then return "done" end
+            if err == "timeout" then return "wait" end
+            return "error", err
+        end
+        -- 非ブロッキング接続の完了は書き込み可能で判定し、
+        -- ソケットエラーが残っていれば失敗とする。
+        local _, writable = socket.select(nil, { self.tcp }, 0)
+        if writable and writable[1] == self.tcp then
+            local err = self.tcp:getoption("error")
+            if err then return "error", err end
+            return "done"
+        end
+        return "wait"
+    end
+    function conn:handshake_step()
+        if not self.wrapped then
+            local wrapped, err = ssl.wrap(self.tcp, {
+                mode = "client",
+                protocol = "any",
+                verify = "none",
+                options = { "all", "no_sslv2", "no_sslv3" },
+            })
+            if not wrapped then return "error", err end
+            self.wrapped = wrapped
+            wrapped:settimeout(0)
+            if wrapped.sni then
+                pcall(wrapped.sni, wrapped, host)
+            end
+        end
+        local ok, err = self.wrapped:dohandshake()
+        if ok then return "done" end
+        if err == "wantread" or err == "wantwrite" then
+            return "wait"
+        end
+        return "error", err
+    end
+    function conn:send_step(data)
+        local idx, err, partial = self.wrapped:send(
+            data, self.send_offset)
+        if idx then
+            if idx >= #data then return "done" end
+            self.send_offset = idx + 1
+            return "wait"
+        end
+        if partial then
+            self.send_offset = partial + 1
+        end
+        if err == "wantwrite" or err == "timeout" then
+            return "wait"
+        end
+        return "error", err
+    end
+    function conn:receive_step()
+        local chunk, err, partial = self.wrapped:receive(4096)
+        if chunk then return "data", chunk end
+        if partial and #partial > 0 then
+            return "data", partial
+        end
+        if err == "closed" then return "closed" end
+        if err == "wantread" or err == "timeout" then
+            return "wait"
+        end
+        return "error", err
+    end
+    function conn:close()
+        if self.wrapped then
+            pcall(function() self.wrapped:close() end)
+        end
+        pcall(function() self.tcp:close() end)
+    end
+    return conn
+end
+
 local function network_connected()
     local ok, NetworkMgr = pcall(require, "ui/network/manager")
     if not ok or not NetworkMgr then
@@ -418,6 +558,8 @@ function Frame:init()
     self.detail_seen_at = nil -- その機体を最後に見た取得時刻
     self.route_cache = {} -- callsign -> {at=, route=}（メモリ内のみ）
     self.route_state = nil -- {callsign=, status=, route=}
+    self.route_job = nil -- 実行中の非ブロッキング照会
+    self.route_gen = 0 -- 中止・画面離脱で進み、遅れた結果を捨てる
     self.fetched_at = nil
     self.fetch_state = "idle" -- idle／fetching／ok／failed／offline／battery_stop
     self.fetch_error = nil
@@ -426,10 +568,14 @@ function Frame:init()
     self.bg = nil -- {key=, bb=, spans=, size=}
     self.bg_state = "none" -- none／ready／missing／generating
     self.map_update = nil
+    self.airports = nil -- Airports.parseの結果
+    self.airports_state = "missing" -- missing／corrupt／ready
+    self.tile_cap_bytes = TileCache.CAP_BYTES
     self.notice = nil
     self.notice_seq = 0
     self.notice_task = nil
     self:_load_profiles()
+    self:_load_airports()
     local profile = self:_current_profile()
     self.range_km = profile.default_range_km
     self:registerTouchZones({
@@ -524,9 +670,53 @@ function Frame:_current_profile()
     return p
 end
 
+--------------------------------------------------------------------------
+-- 空港・滑走路データ（利用者が配置したairports_jp.json、仕様書4.6）
+--------------------------------------------------------------------------
+
+function Frame:_airports_path()
+    return data_dir() .. "/airports_jp.json"
+end
+
+-- 空港データを読み込む。未配置・破損ではオーバーレイを黙って
+-- 無効にし、状態を設定画面と情報画面で示す。ファイルは
+-- 上書きも削除もしない。
+function Frame:_load_airports()
+    local text = read_file(self:_airports_path())
+    if not text then
+        self.airports = nil
+        self.airports_state = "missing"
+        return
+    end
+    local decoded = Profiles.json_decode(text)
+    local data, err = Airports.parse(decoded)
+    if not data then
+        logger.warn("adsbradar: airports_jp.json corrupt:", err)
+        self.airports = nil
+        self.airports_state = "corrupt"
+        return
+    end
+    self.airports = data
+    self.airports_state = "ready"
+end
+
+-- 設定画面の状態行に出す短い文言。
+function Frame:_airports_status_text()
+    if self.airports_state == "ready" and self.airports then
+        local generated = self.airports.meta.generated_at
+        return string.format("%d件%s",
+            #self.airports.airports,
+            generated and ("（" .. generated .. "生成）") or "")
+    elseif self.airports_state == "corrupt" then
+        return "破損（読み込めない）"
+    end
+    return "未配置"
+end
+
 function Frame:_select_profile(id, go_radar)
     local p = Profiles.find(self.profile_state, id)
     if not p then return end
+    self:_cancel_route_query(false)
     self.profile_state.current_id = id
     self:_save_profiles()
     self.range_km = p.default_range_km
@@ -1020,6 +1210,187 @@ function Frame:_invalidate_backgrounds()
         .. dir:gsub("'", "'\\''") .. "/index.txt'")
 end
 
+-- 変わったタイルに影響される背景キャッシュだけを削除する。
+-- 影響の無い背景（別空域・別レンジ）は再生成せず保持する。
+function Frame:_invalidate_backgrounds_for_tiles(updated_keys)
+    local index_path = self:_backgrounds_dir() .. "/index.txt"
+    local entries = Background.index_decode(read_file(index_path))
+    if #entries == 0 then
+        -- 索引が無い場合は安全側に倒して全て無効化する。
+        self:_invalidate_backgrounds()
+        return
+    end
+    local kept = {}
+    local current_removed = false
+    for _, entry in ipairs(entries) do
+        local parsed = Background.parse_key(entry.key)
+        local affected = true
+        if parsed then
+            local profile = Profiles.find(
+                self.profile_state, parsed.profile_id)
+            if profile then
+                affected = false
+                local tiles = Projection.tiles_for_range(
+                    profile.lat, profile.lon, parsed.range_km)
+                for _, t in ipairs(tiles) do
+                    if updated_keys[TileCache.tile_key(
+                            t.z, t.x, t.y)] then
+                        affected = true
+                        break
+                    end
+                end
+            end
+        end
+        if affected then
+            os.remove(self:_backgrounds_dir() .. "/" .. entry.file)
+            if self.bg and self.bg.key == entry.key then
+                current_removed = true
+            end
+        else
+            kept[#kept + 1] = entry
+        end
+    end
+    write_file_atomic(index_path, Background.index_encode(kept))
+    if current_removed then
+        self:_free_bg()
+        self.bg_state = "none"
+    end
+end
+
+--------------------------------------------------------------------------
+-- キャッシュ管理（Phase 3）：容量統計、容量上限、空域別削除
+--------------------------------------------------------------------------
+
+-- キャッシュ統計。設定画面の描画ごとに走査しないよう10秒保持する。
+-- {tiles={count=,bytes=}, backgrounds={count=,bytes=},
+--  per_profile={ [profile_id]={count=,bytes=,used=} }}
+function Frame:_cache_stats()
+    if self._cache_stats_cache
+            and os.time() - self._cache_stats_cache.at <= 10 then
+        return self._cache_stats_cache.stats
+    end
+    local stats = {
+        tiles = { count = 0, bytes = 0 },
+        backgrounds = { count = 0, bytes = 0 },
+        per_profile = {},
+    }
+    for _, name in ipairs(list_dir(self:_tiles_dir())) do
+        if name:match("%.adst$") then
+            stats.tiles.count = stats.tiles.count + 1
+            stats.tiles.bytes = stats.tiles.bytes
+                + (file_size(self:_tiles_dir() .. "/" .. name) or 0)
+        end
+    end
+    for _, name in ipairs(list_dir(self:_backgrounds_dir())) do
+        if name:match("%.adbg$") then
+            stats.backgrounds.count = stats.backgrounds.count + 1
+            stats.backgrounds.bytes = stats.backgrounds.bytes
+                + (file_size(
+                    self:_backgrounds_dir() .. "/" .. name) or 0)
+        end
+    end
+    local entries = Background.index_decode(read_file(
+        self:_backgrounds_dir() .. "/index.txt"))
+    for _, entry in ipairs(entries) do
+        local parsed = Background.parse_key(entry.key)
+        if parsed then
+            local per = stats.per_profile[parsed.profile_id]
+            if not per then
+                per = { count = 0, bytes = 0, used = 0 }
+                stats.per_profile[parsed.profile_id] = per
+            end
+            per.count = per.count + 1
+            per.bytes = per.bytes + (file_size(
+                self:_backgrounds_dir() .. "/" .. entry.file) or 0)
+            if (entry.used or 0) > per.used then
+                per.used = entry.used
+            end
+        end
+    end
+    self._cache_stats_cache = { at = os.time(), stats = stats }
+    return stats
+end
+
+-- 共有タイルキャッシュの容量上限を適用する。protectは削除しない
+-- ファイル名の集合。削除した枚数を返す。
+function Frame:_enforce_tile_cap(protect)
+    local entries = {}
+    for _, name in ipairs(list_dir(self:_tiles_dir())) do
+        if name:match("%.adst$") then
+            local path = self:_tiles_dir() .. "/" .. name
+            -- 取得時刻はヘッダーのfetched行から読む（先頭のみ）。
+            local fetched = 0
+            local f = io.open(path, "rb")
+            if f then
+                local head = f:read(256) or ""
+                f:close()
+                fetched = tonumber(
+                    head:match("fetched: (%d+)")) or 0
+            end
+            entries[#entries + 1] = {
+                name = name, bytes = file_size(path) or 0,
+                fetched = fetched,
+            }
+        end
+    end
+    local evict = TileCache.plan_eviction(
+        entries, self.tile_cap_bytes, protect)
+    for _, name in ipairs(evict) do
+        os.remove(self:_tiles_dir() .. "/" .. name)
+    end
+    if #evict > 0 then
+        self._cache_stats_cache = nil
+    end
+    return #evict
+end
+
+-- 空域1件分の背景キャッシュ削除（確認付き）。
+function Frame:_confirm_delete_profile_backgrounds(profile)
+    local dialog
+    dialog = ConfirmBox:new{
+        text = "空域「" .. profile.name
+            .. "」の背景キャッシュを削除する。"
+            .. "共有タイルから再生成される。",
+        ok_text = "削除する",
+        cancel_text = "やめる",
+        ok_callback = function()
+            UIManager:close(dialog)
+            local index_path = self:_backgrounds_dir()
+                .. "/index.txt"
+            local entries = Background.index_decode(
+                read_file(index_path))
+            local kept = {}
+            for _, entry in ipairs(entries) do
+                local parsed = Background.parse_key(entry.key)
+                if parsed
+                        and parsed.profile_id == profile.id then
+                    os.remove(self:_backgrounds_dir()
+                        .. "/" .. entry.file)
+                    if self.bg and self.bg.key == entry.key then
+                        self:_free_bg()
+                        self.bg_state = "none"
+                    end
+                else
+                    kept[#kept + 1] = entry
+                end
+            end
+            write_file_atomic(index_path,
+                Background.index_encode(kept))
+            self._cache_stats_cache = nil
+            self:_set_notice("背景キャッシュを削除した: "
+                .. profile.name)
+            if profile.id == self.profile_state.current_id then
+                self:_ensure_background()
+            end
+            UIManager:setDirty(self, "full")
+        end,
+        cancel_callback = function()
+            UIManager:close(dialog)
+        end,
+    }
+    UIManager:show(dialog)
+end
+
 --------------------------------------------------------------------------
 -- 地図更新（仕様書4.5）：タイル単位、進捗、キャンセル、ETag。
 -- 各タイルは原子的に置換される。キャンセルや失敗では
@@ -1043,6 +1414,9 @@ function Frame:_map_update_targets(scope)
             local key = TileCache.tile_key(t.z, t.x, t.y)
             if not seen[key] then
                 seen[key] = true
+                -- 進捗表示用に、最初に必要とした空域を付ける。
+                t.profile_id = p.id
+                t.profile_name = p.name
                 tiles[#tiles + 1] = t
             end
         end
@@ -1058,22 +1432,20 @@ function Frame:_confirm_map_update(scope)
         return
     end
     local tiles, profiles = self:_map_update_targets(scope)
-    local uncached = 0
-    for _, t in ipairs(tiles) do
-        if not self:_tile_cached(t.z, t.x, t.y) then
-            uncached = uncached + 1
-        end
-    end
-    -- Phase 0でのタイル平均はおおむね50KBであった。
-    local est_mb = uncached * 50 / 1024
+    -- 概算は未取得タイルのみ。取得済みはETag差分確認だけで、
+    -- 変更が無ければ本文を取得しない（304）。
+    local est_bytes, uncached = TileCache.estimate_bytes(tiles,
+        function(t) return self:_tile_cached(t.z, t.x, t.y) end)
     local dialog
     dialog = ConfirmBox:new{
         text = string.format(
             "地図を更新する。\n対象空域: %d件\n"
-            .. "対象タイル: %d枚（未取得 %d枚）\n"
+            .. "対象タイル: %d枚（未取得 %d枚、差分確認 %d枚）\n"
             .. "概算取得量: 約%.1f MB\n"
-            .. "取得済みタイルはETagで差分確認する。",
-            #profiles, #tiles, uncached, est_mb),
+            .. "取得済みタイルはETagで差分確認し、"
+            .. "変更が無ければ取得しない。",
+            #profiles, #tiles, uncached, #tiles - uncached,
+            est_bytes / 1048576),
         ok_text = "更新する",
         cancel_text = "やめる",
         ok_callback = function()
@@ -1093,6 +1465,7 @@ function Frame:_start_map_update(tiles)
         tiles = tiles, index = 0,
         downloaded_bytes = 0, failures = 0,
         updated = 0, unchanged = 0,
+        updated_keys = {}, -- 実際に変わったタイル（背景無効化用）
         cancelled = false,
     }
     UIManager:setDirty(self, "full")
@@ -1103,6 +1476,14 @@ function Frame:_map_update_step()
     local mu = self.map_update
     if not mu then return end
     if mu.cancelled or mu.index >= #mu.tiles then
+        -- 容量上限の適用：今回の対象タイルは守り、それ以外で
+        -- 古いものから追い出す。
+        local protect = {}
+        for _, t in ipairs(mu.tiles) do
+            protect[string.format("%d_%d_%d.adst",
+                t.z, t.x, t.y)] = true
+        end
+        local evicted = self:_enforce_tile_cap(protect)
         local summary
         if mu.cancelled then
             summary = string.format(
@@ -1116,10 +1497,18 @@ function Frame:_map_update_step()
                 mu.updated, mu.unchanged, mu.failures,
                 mu.downloaded_bytes / 1048576)
         end
+        if evicted > 0 then
+            summary = summary .. string.format(
+                "容量上限のため古いタイル%d枚を削除した。",
+                evicted)
+        end
         self.map_update = nil
+        self._cache_stats_cache = nil
         self:_set_notice(summary)
         if mu.updated > 0 then
-            self:_invalidate_backgrounds()
+            -- 変わったタイルに影響される背景だけを無効化する。
+            -- 全て304（変更なし）なら背景はそのまま使う。
+            self:_invalidate_backgrounds_for_tiles(mu.updated_keys)
             self:_ensure_background()
         end
         UIManager:setDirty(self, "full")
@@ -1166,6 +1555,7 @@ function Frame:_map_update_tile(t, mu)
     local path = TileCache.tile_path(self:_tiles_dir(), t.z, t.x, t.y)
     if write_file_atomic(path, encoded) then
         mu.updated = mu.updated + 1
+        mu.updated_keys[TileCache.tile_key(t.z, t.x, t.y)] = true
     else
         mu.failures = mu.failures + 1
     end
@@ -1173,27 +1563,253 @@ end
 
 function Frame:_verify_tile_cache()
     local dir = self:_tiles_dir()
-    local listing = shell_output(
-        "ls -1 '" .. dir:gsub("'", "'\\''") .. "'")
     local ok_count, bad_count = 0, 0
-    if listing then
-        for name in listing:gmatch("[^\n]+") do
-            if name:match("%.adst$") then
-                local text = read_file(dir .. "/" .. name)
-                local features = text and TileCache.decode(text)
-                if features then
-                    ok_count = ok_count + 1
-                else
-                    bad_count = bad_count + 1
-                    os.remove(dir .. "/" .. name)
-                end
+    for _, name in ipairs(list_dir(dir)) do
+        if name:match("%.adst$") then
+            local text = read_file(dir .. "/" .. name)
+            local features = text and TileCache.decode(text)
+            if features then
+                ok_count = ok_count + 1
+            else
+                bad_count = bad_count + 1
+                os.remove(dir .. "/" .. name)
             end
         end
     end
+    self._cache_stats_cache = nil
     self:_set_notice(string.format(
         "キャッシュ検証: 正常 %d件、破損 %d件（削除済み）。",
         ok_count, bad_count))
     UIManager:setDirty(self, "full")
+end
+
+--------------------------------------------------------------------------
+-- 自己更新（GitHub Releases、Phase 3。astroframe方式）
+--
+-- releases/latestを確認し、新しい版があれば確認ダイアログを
+-- 出してからzipアセットをダウンロードする。展開と版確認が
+-- 成功するまで現在のプラグインには触れず、入れ替え時は旧版を
+-- adsbradar.koplugin.bak へ退避する。設定・プロファイル・
+-- キャッシュ・空港データはプラグインフォルダ外にあるため残る。
+-- ダウンロードは同期リクエストであり、実行中の中止はできない
+-- （開始前の確認と、入れ替え前の閉鎖確認で代替する）。
+--------------------------------------------------------------------------
+
+function Frame:_check_update()
+    if self.update_busy then return end
+    if not network_connected() then
+        UIManager:show(InfoMessage:new{
+            text = "オフラインのためアップデートを確認できない。",
+        })
+        return
+    end
+    self.update_busy = true
+    UIManager:show(InfoMessage:new{
+        text = "アップデートを確認しています…",
+        timeout = 2,
+    })
+    -- 同期リクエストの前にメッセージを描画させる。
+    self:_schedule(0.5, function()
+        local ok, err = pcall(self._check_update_now, self)
+        self.update_busy = false
+        if not ok then
+            logger.warn("adsbradar: update check failed:", err)
+            UIManager:show(InfoMessage:new{
+                text = "アップデート確認に失敗した。\n"
+                    .. tostring(err),
+            })
+        end
+    end)
+end
+
+function Frame:_check_update_now()
+    local body, code, err = https_get(Update.LATEST_URL, {
+        ["Accept"] = "application/vnd.github+json",
+    }, 20)
+    if code == 404 then
+        UIManager:show(InfoMessage:new{
+            text = "リリースがまだないため、"
+                .. "アップデートはない。\n（現在 v"
+                .. VERSION .. "）",
+        })
+        return
+    end
+    if not body or code ~= 200 then
+        UIManager:show(InfoMessage:new{
+            text = "アップデート確認に失敗した。\n"
+                .. tostring(err or ("HTTP " .. tostring(code)))
+                .. "\n（Wi-Fi接続を確認すること）",
+        })
+        return
+    end
+    local decoded = Profiles.json_decode(body)
+    local release = Update.parse_release(decoded)
+    if not release then
+        UIManager:show(InfoMessage:new{
+            text = "リリース情報を読み取れなかった。",
+        })
+        return
+    end
+    if not Update.is_newer(release.tag, VERSION) then
+        UIManager:show(InfoMessage:new{
+            text = string.format(
+                "最新版である（現在 v%s、最新 %s）。",
+                VERSION, release.tag),
+        })
+        return
+    end
+    if not release.asset_url then
+        UIManager:show(InfoMessage:new{
+            text = string.format(
+                "新しいバージョン %s があるが、"
+                .. "ダウンロード可能なアセットが無い。",
+                release.tag),
+        })
+        return
+    end
+    local notes = Update.summarize_notes(release.notes)
+    local dialog
+    dialog = ConfirmBox:new{
+        text = string.format(
+            "新しいバージョン %s がある（現在 v%s）。\n%s%s"
+            .. "ダウンロードして更新するか？\n"
+            .. "更新後はKOReaderの再起動が必要である。"
+            .. "設定とキャッシュは残る。",
+            release.tag, VERSION,
+            notes and (notes .. "\n") or "",
+            release.asset_size
+                and string.format("取得量: %s\n",
+                    fmt_bytes(release.asset_size)) or ""),
+        ok_text = "更新する",
+        cancel_text = "やめる",
+        ok_callback = function()
+            UIManager:close(dialog)
+            self:_apply_update(release)
+        end,
+        cancel_callback = function()
+            UIManager:close(dialog)
+        end,
+    }
+    UIManager:show(dialog)
+end
+
+function Frame:_apply_update(release)
+    if self.update_busy then return end
+    self.update_busy = true
+    UIManager:show(InfoMessage:new{
+        text = "ダウンロードしています…",
+        timeout = 2,
+    })
+    self:_schedule(0.5, function()
+        local ok, err = pcall(self._apply_update_now, self, release)
+        self.update_busy = false
+        if not ok then
+            logger.warn("adsbradar: update failed:", err)
+            UIManager:show(InfoMessage:new{
+                text = "アップデートに失敗した。\n"
+                    .. tostring(err)
+                    .. "\n現在の版はそのままである。",
+            })
+        end
+    end)
+end
+
+function Frame:_apply_update_now(release)
+    local base = DataStorage:getFullDataDir()
+    local zip_path = base .. "/adsbradar_update.zip"
+    local tmp_dir = base .. "/adsbradar_update_tmp"
+    local plugin_dir = base .. "/plugins/adsbradar.koplugin"
+    local backup_dir = plugin_dir .. ".bak"
+    local function fail(message)
+        UIManager:show(InfoMessage:new{
+            text = "アップデートに失敗した。\n" .. message
+                .. "\n現在の版はそのままである。",
+        })
+    end
+    local function quote(path)
+        return "'" .. path:gsub("'", "'\\''") .. "'"
+    end
+    -- ダウンロードと容量確認。ここまでは現在の版に触れない。
+    local body, code, err = https_get(release.asset_url, nil, 60)
+    if not body or code ~= 200 then
+        fail("ダウンロード失敗: "
+            .. tostring(err or ("HTTP " .. tostring(code))))
+        return
+    end
+    if release.asset_size and #body ~= release.asset_size then
+        fail(string.format(
+            "ダウンロード容量が一致しない（%d／%dバイト）。",
+            #body, release.asset_size))
+        return
+    end
+    if self.closed then
+        fail("閉じられたため中止した。")
+        return
+    end
+    local file = io.open(zip_path, "wb")
+    if not file then
+        fail("保存先を開けない。")
+        return
+    end
+    file:write(body)
+    file:close()
+    -- 一時領域へ展開する（astroframeと同じくunzipコマンドを使う）。
+    os.execute(string.format(
+        "rm -rf %s && mkdir -p %s && unzip -o -q %s -d %s",
+        quote(tmp_dir), quote(tmp_dir),
+        quote(zip_path), quote(tmp_dir)))
+    -- adsbradar.kopluginを探す：アセット形式では直下、
+    -- ソースzipball形式では一段下にある。
+    local found = nil
+    local candidates = { tmp_dir .. "/adsbradar.koplugin" }
+    for _, name in ipairs(list_dir(tmp_dir)) do
+        candidates[#candidates + 1] =
+            tmp_dir .. "/" .. name .. "/adsbradar.koplugin"
+    end
+    for _, candidate in ipairs(candidates) do
+        local f = io.open(candidate .. "/main.lua", "rb")
+        if f then
+            f:close()
+            found = candidate
+            break
+        end
+    end
+    if not found then
+        fail("展開できなかった（unzip不可の可能性がある）。")
+        return
+    end
+    -- 展開した版が実際に新しいことを確認してから入れ替える。
+    local meta_text = read_file(found .. "/_meta.lua") or ""
+    local new_version = meta_text:match(
+        'version%s*=%s*"([^"]+)"')
+    if not new_version
+            or not Update.is_newer(new_version, VERSION) then
+        fail("展開した版が新しくない。")
+        return
+    end
+    if self.closed then
+        fail("閉じられたため中止した。")
+        return
+    end
+    os.execute("rm -rf " .. quote(backup_dir))
+    if not os.rename(plugin_dir, backup_dir) then
+        fail("現在のプラグインを退避できない。")
+        return
+    end
+    if not os.rename(found, plugin_dir) then
+        os.rename(backup_dir, plugin_dir)
+        fail("新しいプラグインを配置できない。")
+        return
+    end
+    os.execute("rm -rf " .. quote(tmp_dir))
+    os.remove(zip_path)
+    UIManager:show(InfoMessage:new{
+        text = string.format(
+            "v%s へ更新した。\n"
+            .. "KOReaderを再起動すると反映される。\n"
+            .. "旧版は adsbradar.koplugin.bak に残してある。",
+            new_version),
+    })
 end
 
 --------------------------------------------------------------------------
@@ -1378,9 +1994,12 @@ function Frame:_draw_button(bb, L, rect, label, filled, action,
     local label_fit = fit_text(label, size, true,
         rect.w - math.floor(16 * L.scale))
     local dimen = text_dimen(label_fit, size, true)
+    -- 実機では字形が寸法より下へ描かれ、ボタン枠の下辺に
+    -- 被るため、中央より少し上へ寄せる（2026-12-19実機確認）。
     draw_text(bb, label_fit,
         rect.x + math.floor((rect.w - dimen.w) / 2),
-        rect.y + math.floor((rect.h - dimen.h) / 2),
+        rect.y + math.floor((rect.h - dimen.h) / 2)
+            - math.floor(6 * L.scale),
         size, true, filled and WHITE or BLACK)
     if action then
         self:_add_button(rect, action)
@@ -1401,8 +2020,10 @@ function Frame:_paint_map_progress(bb, L)
     bb:paintRect(x, y + h - 3, w, 3, BLACK)
     bb:paintRect(x, y, 3, h, BLACK)
     bb:paintRect(x + w - 3, y, 3, h, BLACK)
+    local current = mu.tiles[math.min(mu.index + 1, #mu.tiles)]
     local text = string.format(
-        "地図を更新中 %d／%d枚（取得 %.1f MB、失敗 %d件）",
+        "地図を更新中 %s %d／%d枚（取得 %.1f MB、失敗 %d件）",
+        current and current.profile_name or "",
         mu.index, #mu.tiles,
         mu.downloaded_bytes / 1048576, mu.failures)
     draw_text(bb, text, x + math.floor(24 * scale),
@@ -1455,6 +2076,8 @@ function Frame:_on_tab(id)
         self:_open_flight()
         return
     end
+    -- 便詳細を離れる場合は照会を中止し、結果を捨てる。
+    self:_cancel_route_query(false)
     self.screen_id = id
     if id == "radar" then
         self:_ensure_background()
@@ -1684,6 +2307,10 @@ function Frame:_paint_aircraft(bb, L)
             end
             return w, line_h * #lines
         end)
+    -- 空港オーバーレイは航空機記号・ラベルの下に描く。
+    -- 空港ラベルは航空機ラベルと重なる場合に落とすため、
+    -- 選択済みラベル矩形を渡す。
+    self:_paint_airports(bb, L, rects)
     for i, item in ipairs(items) do
         self:_paint_aircraft_symbol(bb, L, item)
         if chosen[i] then
@@ -1698,6 +2325,89 @@ function Frame:_paint_aircraft(bb, L)
                     label_size, false,
                     item.ac.freshness == "stale" and GRAY or BLACK,
                     selected)
+            end
+        end
+    end
+end
+
+-- 空港・滑走路オーバーレイ（仕様書4.6）。表示方式はレンジで
+-- 決まる：50km以上は点＋コード、30kmは点＋名称、10kmは
+-- 滑走路両端を結ぶ線（幅は実寸に比例させない）＋名称。
+-- ラベルは航空機ラベルと同じ白い縁取りで、不透明な地は敷かない。
+function Frame:_paint_airports(bb, L, aircraft_rects)
+    if not self.settings:get("show_airports") then return end
+    if self.airports_state ~= "ready" or not self.airports then
+        return
+    end
+    local profile = self:_current_profile()
+    local cx, cy, r = L.radar_cx, L.radar_cy, L.radar_r
+    local items = Airports.visible(self.airports, self.range_km,
+        function(lat, lon)
+            local dist = Projection.distance_bearing(
+                profile.lat, profile.lon, lat, lon)
+            return dist
+        end)
+    local label_size = math.floor(13 * L.scale)
+    local drawn_rects = {}
+    for _, rect in pairs(aircraft_rects or {}) do
+        drawn_rects[#drawn_rects + 1] = rect
+    end
+    local function to_screen_km(x_km, y_km)
+        return math.floor(cx + x_km / self.range_km * r + 0.5),
+            math.floor(cy - y_km / self.range_km * r + 0.5)
+    end
+    for _, item in ipairs(items) do
+        local airport = item.airport
+        local x_km, y_km = Projection.forward(
+            profile.lat, profile.lon, airport.lat, airport.lon)
+        local x, y = to_screen_km(x_km, y_km)
+        -- 滑走路線（10kmレンジのみ）。円盤でクリップする。
+        if item.runways then
+            for _, runway in ipairs(item.runways) do
+                local lx, ly = Projection.forward(
+                    profile.lat, profile.lon,
+                    runway.le_lat, runway.le_lon)
+                local hx, hy = Projection.forward(
+                    profile.lat, profile.lon,
+                    runway.he_lat, runway.he_lon)
+                local cx1, cy1, cx2, cy2 =
+                    Airports.clip_segment_circle(
+                        lx, ly, hx, hy, self.range_km)
+                if cx1 then
+                    local sx1, sy1 = to_screen_km(cx1, cy1)
+                    local sx2, sy2 = to_screen_km(cx2, cy2)
+                    draw_line(bb, sx1, sy1, sx2, sy2,
+                        math.max(3, math.floor(4 * L.scale)),
+                        DARK_GRAY)
+                end
+            end
+        end
+        -- 空港点：小さな円と中心点。
+        local pr = math.max(4, math.floor(7 * L.scale))
+        draw_circle(bb, x, y, pr, 2, DARK_GRAY)
+        bb:paintRect(x - 2, y - 2, 5, 5, DARK_GRAY)
+        -- ラベル：上限内かつ既存ラベルと重ならない場合のみ。
+        if item.label_allowed then
+            local dimen = text_dimen(item.label, label_size, false)
+            local rect = {
+                x = x + pr + math.floor(6 * L.scale),
+                y = y - math.floor(dimen.h / 2),
+                w = dimen.w + 4, h = dimen.h + 4,
+            }
+            local collides = false
+            for _, other in ipairs(drawn_rects) do
+                if rect.x < other.x + other.w
+                        and other.x < rect.x + rect.w
+                        and rect.y < other.y + other.h
+                        and other.y < rect.y + rect.h then
+                    collides = true
+                    break
+                end
+            end
+            if not collides then
+                draw_text_halo(bb, item.label, rect.x, rect.y,
+                    label_size, false, DARK_GRAY, false)
+                drawn_rects[#drawn_rects + 1] = rect
             end
         end
     end
@@ -1768,7 +2478,8 @@ function Frame:_paint_radar_panel(bb, L)
     self:_draw_button(bb, L, fetch_rect, "今すぐ取得", false,
         function() self:_fetch_now() end)
     y = y + btn_h + math.floor(28 * scale)
-    -- 選択中航空機の概要（タップで便詳細画面へ遷移する）。
+    -- 選択中航空機の概要。1回目のタップで選択、同じ機体への
+    -- 2回目のタップで便詳細画面へ遷移する。
     draw_text(bb, "選択中", x, y, math.floor(18 * scale),
         true, DARK_GRAY)
     y = y + math.floor(34 * scale)
@@ -1808,8 +2519,11 @@ function Frame:_paint_radar_panel(bb, L)
                 y = y + math.floor(30 * scale)
             end
         end
+        draw_text(bb, "もう一度タップで便詳細", x, y, line_size,
+            false, DARK_GRAY)
+        y = y + math.floor(30 * scale)
     else
-        draw_text(bb, "機体をタップで便詳細", x, y, line_size,
+        draw_text(bb, "機体をタップで選択", x, y, line_size,
             false, DARK_GRAY)
         y = y + math.floor(30 * scale)
     end
@@ -1859,13 +2573,221 @@ function Frame:_open_flight()
     if ac and Route.usable_callsign(ac.callsign) then
         self:_fetch_route(ac.callsign, false)
     else
+        self:_cancel_route_query(false)
         self.route_state = { status = "none" }
     end
+end
+
+-- 実行中の照会を中止する。ソケットを閉じ、世代番号を進めて
+-- 遅れて届く結果を表示にもキャッシュにも入れない。
+-- show_message時は「照会を中止した」状態にする。画面を離れる
+-- 場合は表示先が無いため、黙って捨てる。
+function Frame:_cancel_route_query(show_message)
+    self.route_gen = self.route_gen + 1
+    local job = self.route_job
+    if job then
+        job.cancelled = true
+        if job.task then
+            UIManager:unschedule(job.task)
+            self.timers[job.task] = nil
+            job.task = nil
+        end
+        if job.conn then
+            job.conn:close()
+        end
+        self.route_job = nil
+    end
+    if self.route_state
+            and self.route_state.status == "fetching" then
+        self.route_state = {
+            callsign = self.route_state.callsign,
+            status = "cancelled",
+        }
+        if show_message then
+            UIManager:setDirty(self, "ui")
+        end
+    end
+end
+
+-- 照会結果の確定。世代が進んでいたら（中止・離脱・別機体）
+-- 表示もキャッシュも更新しない。
+function Frame:_finish_route(cs, gen, route)
+    if gen ~= self.route_gen or self.closed then return end
+    self.route_cache[cs] = { at = os.time(), route = route }
+    if self.route_state
+            and self.route_state.callsign == cs
+            and self.route_state.status == "fetching" then
+        self.route_state = {
+            callsign = cs, status = "done", route = route,
+        }
+        if self.screen_id == "flight" then
+            UIManager:setDirty(self, "ui")
+        end
+    end
+end
+
+local function decode_route_body(body)
+    if not body then return nil end
+    local ok_json, json = pcall(require, "json")
+    if ok_json and json and json.decode then
+        local ok, decoded = pcall(json.decode, body)
+        if ok then
+            return Route.parse(decoded)
+        end
+    end
+    return nil
+end
+
+-- 非ブロッキング照会が使えない場合の同期フォールバック。
+-- リクエスト中はタップを処理できないため、この経路では
+-- 中止ボタンも戻る操作も効かない。開始前の世代確認と
+-- 完了後の世代確認で、結果の取り違えだけは防ぐ。
+function Frame:_fetch_route_sync(cs, gen, url)
+    self:_schedule(0.5, function()
+        if gen ~= self.route_gen then return end
+        local route = nil
+        local body, code = https_get(url, nil, 10)
+        if body and code == 200 then
+            route = decode_route_body(body)
+        end
+        self:_finish_route(cs, gen, route)
+    end)
+end
+
+-- 非ブロッキング照会ジョブの開始。URLはhttpsのみ扱う。
+function Frame:_start_route_job(cs, gen, url, redirects)
+    local host, port, path = url:match(
+        "^https://([^/:]+):?(%d*)(/?.*)$")
+    if not host then
+        self:_fetch_route_sync(cs, gen, url)
+        return
+    end
+    port = tonumber(port) or 443
+    if path == "" then path = "/" end
+    local factory = self.route_transport_factory
+        or route_transport_factory
+    local conn = factory(host, port)
+    if not conn then
+        self:_fetch_route_sync(cs, gen, url)
+        return
+    end
+    local request = table.concat({
+        "GET " .. path .. " HTTP/1.1",
+        "Host: " .. host,
+        "User-Agent: adsbradar/" .. VERSION
+            .. " (Kindle; personal, non-commercial)",
+        "Accept: application/json",
+        "Connection: close",
+        "",
+        "",
+    }, "\r\n")
+    local job = {
+        cs = cs, gen = gen, conn = conn, url = url,
+        stage = "connect", request = request, raw = {},
+        deadline = os.time() + 8, polls = 0,
+        redirects = redirects or 0, cancelled = false,
+        task = nil,
+    }
+    self.route_job = job
+    self:_route_job_poll(job)
+end
+
+function Frame:_route_job_poll(job)
+    job.task = self:_schedule(0.1, function()
+        job.task = nil
+        self:_route_job_step(job)
+    end)
+end
+
+-- ジョブを1段進める。各段の合間に中止・期限を確認する。
+function Frame:_route_job_step(job)
+    if job.cancelled or job.gen ~= self.route_gen
+            or self.closed then
+        job.conn:close()
+        if self.route_job == job then
+            self.route_job = nil
+        end
+        return
+    end
+    job.polls = job.polls + 1
+    if os.time() > job.deadline or job.polls > 200 then
+        -- 期限切れは経路情報なしとして確定する。同期への
+        -- フォールバックはしない（さらに待たせるため）。
+        job.conn:close()
+        if self.route_job == job then
+            self.route_job = nil
+        end
+        self:_finish_route(job.cs, job.gen, nil)
+        return
+    end
+    local result, data
+    if job.stage == "connect" then
+        result, data = job.conn:connect_step()
+        if result == "done" then job.stage = "handshake" end
+    elseif job.stage == "handshake" then
+        result, data = job.conn:handshake_step()
+        if result == "done" then job.stage = "send" end
+    elseif job.stage == "send" then
+        result, data = job.conn:send_step(job.request)
+        if result == "done" then job.stage = "receive" end
+    else
+        result, data = job.conn:receive_step()
+        if result == "data" then
+            job.raw[#job.raw + 1] = data
+            local _, _, _, complete = Route.parse_http(
+                table.concat(job.raw))
+            if complete then
+                self:_route_job_complete(job)
+                return
+            end
+            self:_route_job_poll(job)
+            return
+        elseif result == "closed" then
+            self:_route_job_complete(job)
+            return
+        end
+    end
+    if result == "done" or result == "wait" then
+        self:_route_job_poll(job)
+    else
+        -- 段の失敗：同期リクエストで一度だけ試し直す。
+        logger.warn("adsbradar: route query async failed:",
+            job.stage, data)
+        job.conn:close()
+        if self.route_job == job then
+            self.route_job = nil
+        end
+        self:_fetch_route_sync(job.cs, job.gen, job.url)
+    end
+end
+
+-- 応答が揃った（または接続が閉じた）ときの確定処理。
+function Frame:_route_job_complete(job)
+    job.conn:close()
+    if self.route_job == job then
+        self.route_job = nil
+    end
+    local code, body, headers = Route.parse_http(
+        table.concat(job.raw))
+    local location = headers and headers.location
+    if code and code >= 300 and code < 400 and location
+            and job.redirects < 3 then
+        self:_start_route_job(job.cs, job.gen, location,
+            job.redirects + 1)
+        return
+    end
+    local route = nil
+    if code == 200 then
+        route = decode_route_body(body)
+    end
+    self:_finish_route(job.cs, job.gen, route)
 end
 
 -- adsbdbへの照会。セッション内キャッシュ（10分）を使い、
 -- 繰り返し照会しない。結果はディスクへ保存しない。
 function Frame:_fetch_route(callsign, force)
+    -- 前の照会が残っていれば中止してから始める。
+    self:_cancel_route_query(false)
     local cs = Route.usable_callsign(callsign)
     if not cs then
         self.route_state = { status = "none" }
@@ -1887,30 +2809,11 @@ function Frame:_fetch_route(callsign, force)
     end
     self.route_state = { callsign = cs, status = "fetching" }
     UIManager:setDirty(self, "ui")
-    -- 同期リクエストの前に、照会中状態を描画させる。
-    self:_schedule(0.5, function()
-        local route = nil
-        local body, code = https_get(Route.build_url(cs), nil, 10)
-        if body and code == 200 then
-            local ok_json, json = pcall(require, "json")
-            if ok_json and json and json.decode then
-                local ok, decoded = pcall(json.decode, body)
-                if ok then
-                    route = Route.parse(decoded)
-                end
-            end
-        end
-        self.route_cache[cs] = { at = os.time(), route = route }
-        -- 照会中に別の機体へ移っていたら表示は上書きしない。
-        if self.route_state
-                and self.route_state.callsign == cs then
-            self.route_state = {
-                callsign = cs, status = "done", route = route,
-            }
-            if self.screen_id == "flight" then
-                UIManager:setDirty(self, "ui")
-            end
-        end
+    -- 照会中状態と中止ボタンを描画させてから開始する。
+    local gen = self.route_gen
+    self:_schedule(0.3, function()
+        if gen ~= self.route_gen then return end
+        self:_start_route_job(cs, gen, Route.build_url(cs), 0)
     end)
 end
 
@@ -2086,6 +2989,8 @@ function Frame:_paint_flight(bb, L)
         route_line("コールサインがないため照会できない。")
     elseif not state or state.status == "fetching" then
         route_line("照会中…")
+    elseif state.status == "cancelled" then
+        route_line("照会を中止した。")
     elseif state.status == "offline" then
         route_line("オフラインのため照会できない。")
     elseif state.route then
@@ -2108,13 +3013,24 @@ function Frame:_paint_flight(bb, L)
         rx, route_y, rw, math.floor(15 * scale), false, DARK_GRAY)
     route_y = route_y + math.floor(44 * scale)
     if Route.usable_callsign(ac.callsign) then
-        self:_draw_button(bb, L, {
-            x = rx, y = route_y,
-            w = math.floor(260 * scale),
-            h = math.floor(60 * scale),
-        }, "経路を再照会", false, function()
-            self:_fetch_route(ac.callsign, true)
-        end)
+        -- 照会中は中止ボタン、それ以外は再照会ボタン。
+        if state and state.status == "fetching" then
+            self:_draw_button(bb, L, {
+                x = rx, y = route_y,
+                w = math.floor(260 * scale),
+                h = math.floor(60 * scale),
+            }, "照会を中止", false, function()
+                self:_cancel_route_query(true)
+            end)
+        else
+            self:_draw_button(bb, L, {
+                x = rx, y = route_y,
+                w = math.floor(260 * scale),
+                h = math.floor(60 * scale),
+            }, "経路を再照会", false, function()
+                self:_fetch_route(ac.callsign, true)
+            end)
+        end
     end
     -- レーダーへ戻るボタン（下部タブでも戻れる）。
     self:_draw_button(bb, L, {
@@ -2493,7 +3409,8 @@ function Frame:_settings_rows()
             UIManager:setDirty(self, "full")
         end)
     end
-    section("取得・電源")
+    -- 取得・電源の章は次のページから始める（2026-12-19実機確認）。
+    section("取得・電源", true)
     row("　取得間隔（常時給電）",
         st:get("interval_mains") .. "秒", function()
             st:set("interval_mains", cycle_value(
@@ -2514,10 +3431,13 @@ function Frame:_settings_rows()
             self:_sync_keep_awake()
             UIManager:setDirty(self, "full")
         end)
-    section("地図")
+    section("地図・キャッシュ")
     if self.map_update then
         local mu = self.map_update
-        row(string.format("　更新中 %d／%d枚（失敗%d、%.1fMB）",
+        local current = mu.tiles[math.min(mu.index + 1,
+            #mu.tiles)]
+        row(string.format("　更新中 %s %d／%d枚（失敗%d、%.1fMB）",
+            current and current.profile_name or "",
             mu.index, #mu.tiles, mu.failures,
             mu.downloaded_bytes / 1048576), "中止", function()
                 mu.cancelled = true
@@ -2531,20 +3451,47 @@ function Frame:_settings_rows()
             self:_confirm_map_update("all")
         end)
     end
-    if not self._size_cache
-            or os.time() - self._size_cache.at > 10 then
-        self._size_cache = {
-            at = os.time(),
-            tiles_kb = dir_size_kb(self:_tiles_dir()),
-            bg_kb = dir_size_kb(self:_backgrounds_dir()),
-        }
+    row("　空港・滑走路オーバーレイ",
+        st:get("show_airports") and "ON" or "OFF", function()
+            st:set("show_airports", not st:get("show_airports"))
+            UIManager:setDirty(self, "full")
+        end)
+    row("　　空港データ（タップで再読込）",
+        self:_airports_status_text(), function()
+            self:_load_airports()
+            self:_set_notice("空港データ: "
+                .. self:_airports_status_text())
+            UIManager:setDirty(self, "full")
+        end)
+    local stats = self:_cache_stats()
+    row("　共有タイルキャッシュ",
+        string.format("%d枚・%s（上限%s）",
+            stats.tiles.count, fmt_bytes(stats.tiles.bytes),
+            fmt_bytes(self.tile_cap_bytes)), nil)
+    row("　背景キャッシュ合計",
+        string.format("%d件・%s", stats.backgrounds.count,
+            fmt_bytes(stats.backgrounds.bytes)), nil)
+    row("　キャッシュ合計",
+        fmt_bytes(stats.tiles.bytes + stats.backgrounds.bytes),
+        nil)
+    -- 空域ごとの背景キャッシュ（有無・容量・最終使用）。
+    -- タップでその空域分だけ削除する（確認付き）。
+    for _, profile in ipairs(Profiles.all(self.profile_state)) do
+        local per = stats.per_profile[profile.id]
+        if per and per.count > 0 then
+            local p = profile
+            row("　　背景: " .. p.name,
+                string.format("%d件・%s・%s", per.count,
+                    fmt_bytes(per.bytes),
+                    per.used > 0
+                        and os.date("%m/%d", per.used) or "-"),
+                function()
+                    self:_confirm_delete_profile_backgrounds(p)
+                end)
+        else
+            row("　　背景: " .. profile.name, "なし", nil)
+        end
     end
-    local tiles_kb = self._size_cache.tiles_kb
-    local bg_kb = self._size_cache.bg_kb
-    row("　キャッシュ容量",
-        string.format("タイル %s／背景 %s",
-            tiles_kb and (tiles_kb .. "KB") or "不明",
-            bg_kb and (bg_kb .. "KB") or "不明"), nil)
     row("　背景キャッシュを削除", "実行", function()
         local dialog
         dialog = ConfirmBox:new{
@@ -2555,6 +3502,7 @@ function Frame:_settings_rows()
             ok_callback = function()
                 UIManager:close(dialog)
                 self:_invalidate_backgrounds()
+                self._cache_stats_cache = nil
                 self:_set_notice("背景キャッシュを削除した。")
                 UIManager:setDirty(self, "full")
             end,
@@ -2577,6 +3525,7 @@ function Frame:_settings_rows()
                 os.execute("rm -f '" .. dir:gsub("'", "'\\''")
                     .. "'/*.adst")
                 self:_invalidate_backgrounds()
+                self._cache_stats_cache = nil
                 self:_set_notice("タイルキャッシュを削除した。")
                 UIManager:setDirty(self, "full")
             end,
@@ -2590,6 +3539,9 @@ function Frame:_settings_rows()
         self:_verify_tile_cache()
     end)
     section("情報", true)
+    row("　アップデートを確認", "v" .. VERSION, function()
+        self:_check_update()
+    end)
     row("　バージョン・出典・利用条件", "開く", function()
         self.screen_id = "info"
         UIManager:setDirty(self, "full")
@@ -2605,7 +3557,7 @@ function Frame:_paint_settings(bb, L)
     local rows = self:_settings_rows()
     local per_page = math.max(1, math.floor(
         (L.content_h - y0 - math.floor(90 * scale)) / row_h))
-    -- ページ分割：情報セクションは新しいページから始める。
+    -- ページ分割：取得・電源と情報の章は新しいページから始める。
     local pages_list = { {} }
     for _, row in ipairs(rows) do
         local cur = pages_list[#pages_list]
@@ -2668,9 +3620,18 @@ end
 function Frame:_paint_info(bb, L)
     local y = self:_header(bb, L, "情報")
     local scale = L.scale
+    local airport_line = "空港データ: OurAirports（パブリックドメイン）"
+    if self.airports_state == "ready" and self.airports then
+        airport_line = airport_line .. " "
+            .. self:_airports_status_text()
+    elseif self.airports_state == "corrupt" then
+        airport_line = airport_line .. " 破損のため未表示"
+    else
+        airport_line = airport_line .. " 未配置のため未表示"
+    end
     local lines = {
         "ADS-B Radar v" .. VERSION
-            .. "（adsbradar.koplugin、Phase 2）",
+            .. "（adsbradar.koplugin、Phase 3）",
         "ライセンス: MIT License",
         "Copyright (c) 2026 Tatsuki Yonezawa",
         "",
@@ -2681,14 +3642,16 @@ function Frame:_paint_info(bb, L)
         "推定経路: adsbdb.com（コールサインからの推定。",
         "　実際の飛行と異なる場合がある。便詳細を開いた",
         "　ときにだけ照会し、路線データは保存・再配布しない）",
+        airport_line,
+        "　配置先: settings/adsbradar/airports_jp.json",
         "",
         "表示は遅延・欠測を含む。航空管制・航法・安全判断には",
         "使わないこと。",
         "",
         "データ配置: koreader/settings/adsbradar/",
-        "　profiles.json / settings.lua / tiles/ / backgrounds/",
+        "　profiles.json / settings.lua / airports_jp.json",
+        "　tiles/ / backgrounds/",
         "地図は設定画面から更新するまで表示されない。",
-        "",
         string.format("画面: %d x %d", L.w, L.h),
         "データ取得状態: " .. self:_fetch_status_text(),
     }
@@ -2698,7 +3661,7 @@ function Frame:_paint_info(bb, L)
             draw_fit(bb, line, L.margin, y, L.w - 2 * L.margin,
                 size, false, BLACK)
         end
-        y = y + math.floor(36 * scale)
+        y = y + math.floor(34 * scale)
     end
     local back_rect = {
         x = L.margin, y = L.content_h - math.floor(96 * scale),
@@ -2735,11 +3698,30 @@ function Frame:onTap(ges)
             end
         end
         if best then
-            self.selected_hex = best.ac.hex
-            self.detail_ac = best.ac
-            self.detail_seen_at = self.fetched_at or os.time()
-            self:_open_flight()
+            if best.ac.hex == self.selected_hex
+                    and self.detail_ac
+                    and self.detail_ac.hex == best.ac.hex then
+                -- 選択中の機体への2回目のタップで便詳細へ。
+                self.detail_ac = best.ac
+                self.detail_seen_at = self.fetched_at or os.time()
+                self:_open_flight()
+            else
+                -- 1回目のタップは選択のみ。概要をパネルに出す。
+                self:_cancel_route_query(false)
+                self.selected_hex = best.ac.hex
+                self.detail_ac = best.ac
+                self.detail_seen_at = self.fetched_at or os.time()
+                UIManager:setDirty(self, "ui")
+            end
             return true
+        end
+        -- 空所タップは選択解除。
+        if self.selected_hex then
+            self:_cancel_route_query(false)
+            self.selected_hex = nil
+            self.detail_ac = nil
+            self.detail_seen_at = nil
+            UIManager:setDirty(self, "ui")
         end
     end
     return true
@@ -2748,6 +3730,7 @@ end
 function Frame:close()
     if self.closed then return end
     self.closed = true
+    self:_cancel_route_query(false)
     if self.map_update then
         self.map_update.cancelled = true
     end
@@ -2763,6 +3746,7 @@ end
 function Frame:onCloseWidget()
     -- close()を経ずにKOReaderが閉じた場合の後始末。
     self.closed = true
+    self:_cancel_route_query(false)
     if self.map_update then
         self.map_update.cancelled = true
     end

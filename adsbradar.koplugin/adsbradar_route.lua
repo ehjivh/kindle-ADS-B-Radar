@@ -75,13 +75,12 @@ function Route.parse(decoded)
     }
 end
 
--- 空港1件の表示行。例：「RJBB / KIX 関西国際空港（泉佐野市）」
+-- 空港1件の表示行。例：「KIX 関西国際空港（泉佐野市）」
+-- 4文字レターコード（空港ICAOコード）は表示しない
+-- （2026-12-19実機確認）。
 function Route.airport_text(airport)
     if not airport then return "不明" end
-    local codes = {}
-    if airport.icao then codes[#codes + 1] = airport.icao end
-    if airport.iata then codes[#codes + 1] = airport.iata end
-    local text = table.concat(codes, " / ")
+    local text = airport.iata or ""
     if airport.name then
         text = text ~= "" and (text .. " " .. airport.name)
             or airport.name
@@ -89,7 +88,71 @@ function Route.airport_text(airport)
     if airport.municipality then
         text = text .. "（" .. airport.municipality .. "）"
     end
+    if text == "" then return "不明" end
     return text
+end
+
+--------------------------------------------------------------------------
+-- 非ブロッキング照会用のHTTP応答解析（純Lua）
+--------------------------------------------------------------------------
+
+-- チャンク転送符号化の本文を復号する。終端チャンクまで
+-- 届いていれば復号結果とtrue、不足していればnilとfalseを返す。
+local function decode_chunked(body)
+    local out = {}
+    local pos = 1
+    while true do
+        local line_end = body:find("\r\n", pos, true)
+        if not line_end then return nil, false end
+        local size_text = body:sub(pos, line_end - 1)
+            :match("^%s*([0-9a-fA-F]+)")
+        if not size_text then return nil, false end
+        local size = tonumber(size_text, 16)
+        local data_start = line_end + 2
+        if size == 0 then
+            return table.concat(out), true
+        end
+        if #body < data_start + size + 1 then
+            return nil, false
+        end
+        out[#out + 1] = body:sub(data_start, data_start + size - 1)
+        pos = data_start + size + 2 -- データ直後のCRLFを飛ばす
+    end
+end
+
+-- 生のHTTP応答を解析する。戻り値は
+-- 状態コード, 本文, ヘッダー（小文字キー）, 完了したかどうか。
+-- ヘッダーが揃っていない場合はnilを返す。本文の完了判定は
+-- Content-Lengthとチャンク終端で行い、どちらも無い場合は
+-- 接続が閉じるまで完了とみなさない（呼び出し側がclosedで確定）。
+function Route.parse_http(raw)
+    if type(raw) ~= "string" then return nil end
+    local header_end = raw:find("\r\n\r\n", 1, true)
+    if not header_end then return nil end
+    local head = raw:sub(1, header_end - 1)
+    local code = tonumber(head:match("^HTTP/%d%.%d%s+(%d+)"))
+    if not code then return nil end
+    local headers = {}
+    for line in head:gmatch("[^\r\n]+") do
+        local key, value = line:match("^([^:]+):%s*(.-)%s*$")
+        if key then
+            headers[key:lower()] = value
+        end
+    end
+    local body = raw:sub(header_end + 4)
+    local encoding = headers["transfer-encoding"]
+    if encoding and encoding:lower():find("chunked", 1, true) then
+        local decoded, complete = decode_chunked(body)
+        return code, decoded, headers, complete
+    end
+    local length = tonumber(headers["content-length"])
+    if length then
+        if #body >= length then
+            return code, body:sub(1, length), headers, true
+        end
+        return code, nil, headers, false
+    end
+    return code, body, headers, false
 end
 
 return Route

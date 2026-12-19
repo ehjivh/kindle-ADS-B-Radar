@@ -18,6 +18,11 @@ MVTタイルから必要レイヤーを抽出し、簡略化し、チェック�
 
 local TileCache = {}
 
+-- 共有タイルキャッシュの容量上限。地図更新時に超えていたら、
+-- 古いタイルから追い出す（Phase 3）。既定設定の全空域分は
+-- 数MB程度であり、これは暴走防止の上限である。
+TileCache.CAP_BYTES = 100 * 1024 * 1024
+
 TileCache.WANTED_LAYERS = {
     WA = true, AdmBdry = true, RdCL = true,
     RailCL = true, RvrCL = true,
@@ -195,6 +200,56 @@ end
 -- （z_x_y.adst）により、ズームごとのサブディレクトリを作らない。
 function TileCache.tile_path(tiles_dir, z, x, y)
     return string.format("%s/%d_%d_%d.adst", tiles_dir, z, x, y)
+end
+
+-- 未取得タイルの概算取得量（バイト）。ズームごとの平均は
+-- Phase 0実測（z11約57KB、z10約51KB、z9約41KB、z8約29KB）。
+-- 取得済みタイルはETag差分確認のみで、変更が無ければ
+-- 本文を取得しないため、概算には含めない。
+local EST_BYTES_FOR_ZOOM = {
+    [8] = 29 * 1024, [9] = 41 * 1024,
+    [10] = 51 * 1024, [11] = 57 * 1024,
+}
+
+function TileCache.estimate_bytes(tiles, is_cached_fn)
+    local total, uncached = 0, 0
+    for _, t in ipairs(tiles) do
+        if not is_cached_fn(t) then
+            uncached = uncached + 1
+            total = total + (EST_BYTES_FOR_ZOOM[t.z] or 50 * 1024)
+        end
+    end
+    return total, uncached
+end
+
+-- 容量上限を超えた分の追い出し計画。entriesは
+-- {name=, bytes=, fetched=} の一覧、protectは削除しない
+-- ファイル名の集合（今回の更新対象など）。古い順に、上限以下に
+-- なるまで削除対象を選ぶ。削除対象名の一覧と解放バイト数を返す。
+function TileCache.plan_eviction(entries, cap_bytes, protect)
+    local total = 0
+    for _, e in ipairs(entries) do
+        total = total + (e.bytes or 0)
+    end
+    if total <= cap_bytes then
+        return {}, 0
+    end
+    local sorted = {}
+    for _, e in ipairs(entries) do
+        if not (protect and protect[e.name]) then
+            sorted[#sorted + 1] = e
+        end
+    end
+    table.sort(sorted, function(a, b)
+        return (a.fetched or 0) < (b.fetched or 0)
+    end)
+    local evict, freed = {}, 0
+    for _, e in ipairs(sorted) do
+        if total - freed <= cap_bytes then break end
+        evict[#evict + 1] = e.name
+        freed = freed + (e.bytes or 0)
+    end
+    return evict, freed
 end
 
 return TileCache

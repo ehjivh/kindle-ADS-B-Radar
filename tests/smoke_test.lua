@@ -163,6 +163,30 @@ package.preload["luasettings"] = function()
 end
 
 package.preload["pluginshare"] = function() return {} end
+-- lfsモック：ホストのlupaはio.popen不可のため、lsの結果を
+-- 一時ファイル経由で読むイテレータとして実装する。
+package.preload["libs/libkoreader-lfs"] = function()
+    return {
+        dir = function(path)
+            local tmp = "/tmp/adsb_smoke_ls.txt"
+            os.execute("ls -1 '" .. path:gsub("'", "'\\''")
+                .. "' > " .. tmp .. " 2>/dev/null")
+            local names = {}
+            local f = io.open(tmp, "rb")
+            if f then
+                for line in f:lines() do
+                    names[#names + 1] = line
+                end
+                f:close()
+            end
+            local i = 0
+            return function()
+                i = i + 1
+                return names[i]
+            end
+        end,
+    }
+end
 package.preload["logger"] = function()
     return {
         warn = function(...) print("WARN", ...) end,
@@ -202,7 +226,28 @@ package.preload["ssl.https"] = function()
     return {
         request = function(req)
             local body
-            if req.url:find("adsbdb.com", 1, true) then
+            if req.url:find("api.github.com", 1, true) then
+                _G.github_requests = (_G.github_requests or 0) + 1
+                local mode = _G.github_release_mode or "none"
+                if mode == "none" then
+                    return 1, 404, {}
+                end
+                local tag = mode == "newer"
+                    and "v0.3.1" or "v0.3.0"
+                body = '{"tag_name":"' .. tag .. '",'
+                    .. '"name":"test release",'
+                    .. '"body":"## 変更\\n- 空港表示",'
+                    .. '"assets":[{"name":"adsbradar-'
+                    .. tag .. '.zip",'
+                    .. '"browser_download_url":"https://github.com/'
+                    .. 'ehjivh/kindle-ADS-B-Radar/releases/download/'
+                    .. tag .. '/adsbradar-' .. tag .. '.zip",'
+                    .. '"size":' .. tostring(
+                        _G.update_zip_size or 0) .. '}]}'
+            elseif req.url:find("adsbradar-v0.3.1.zip", 1, true) then
+                body = _G.update_zip_bytes
+                if not body then return nil, "no zip fixture" end
+            elseif req.url:find("adsbdb.com", 1, true) then
                 _G.adsbdb_requests = (_G.adsbdb_requests or 0) + 1
                 body = '{"response":{"flightroute":{'
                     .. '"airline":{"name":"Test Air"},'
@@ -291,10 +336,25 @@ check("buttons registered", #frame.buttons >= 8, #frame.buttons)
 local item = frame.radar_items and frame.radar_items[1]
 check("radar items", item ~= nil)
 if item then
+    -- 1回目のタップは選択のみで、レーダー画面に留まる。
     frame:onTap({ pos = { x = item.x, y = item.y } })
-    check("aircraft selected", frame.selected_hex ~= nil)
-    -- タップで便詳細画面へ遷移し、推定経路を1回だけ照会する。
-    check("tap opens flight detail",
+    check("first tap selects", frame.selected_hex ~= nil)
+    check("first tap stays on radar",
+        frame.screen_id == "radar", frame.screen_id)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local summary_seen, hint_seen = false, false
+    for _, d in ipairs(drawn_texts) do
+        if d.text == "選択中" then summary_seen = true end
+        if d.text == "もう一度タップで便詳細" then
+            hint_seen = true
+        end
+    end
+    check("selection summary shown", summary_seen and hint_seen)
+    -- 同じ機体への2回目のタップで便詳細へ遷移し、
+    -- 推定経路を1回だけ照会する。
+    frame:onTap({ pos = { x = item.x, y = item.y } })
+    check("second tap opens flight detail",
         frame.screen_id == "flight", frame.screen_id)
     run_scheduled(20)
     check("route fetched once", _G.adsbdb_requests == 1,
@@ -320,8 +380,12 @@ if item then
         flight_text("高度履歴") ~= nil)
     check("flight route labeled",
         flight_text("推定経路（adsbdb）") ~= nil
-        and flight_text("出発：RJTT") ~= nil
-        and flight_text("到着：RJBB") ~= nil)
+        and flight_text("出発：HND") ~= nil
+        and flight_text("到着：KIX") ~= nil)
+    -- 4文字レターコードは表示しない。
+    check("flight route no icao code",
+        flight_text("RJTT") == nil
+        and flight_text("RJBB") == nil)
     check("flight route caveat",
         flight_text("コールサインからの推定") ~= nil)
     -- 履歴が蓄積されていること。
@@ -432,6 +496,12 @@ check("range button not truncated",
     and drawn_exact("200 km") ~= nil)
 check("range button font small",
     drawn_exact("10 km").size <= 19, drawn_exact("10 km").size)
+-- レンジボタンの文字は枠の下辺に被らないよう中央より上にある。
+-- ボタン矩形はy=152、h=64、文字寸法19のため中央は174である。
+check("range button text raised",
+    drawn_exact("10 km").y < 174
+    and drawn_exact("10 km").y >= 152,
+    drawn_exact("10 km").y)
 check("credit map not truncated", drawn_exact(
     "地図: 国土地理院 最適化ベクトルタイル（加工）") ~= nil)
 check("credit adsb not truncated",
@@ -490,19 +560,133 @@ check("corrupt warning restored after expiry",
     frame.notice)
 frame.profiles_corrupt = false
 frame:_set_notice(nil)
--- 設定：情報セクションが新しいページから始まること。
+-- 設定：取得・電源と情報の章が新しいページから始まること。
 frame.screen_id = "settings"
 frame.settings_page = 1
 drawn_texts = {}
 frame:paintTo(make_bb(), 0, 0)
 check("info not on settings page 1",
     drawn_exact("情報") == nil)
+check("fetch/power not on settings page 1",
+    drawn_exact("取得・電源") == nil)
+frame.settings_page = 2
+drawn_texts = {}
+frame:paintTo(make_bb(), 0, 0)
+check("fetch/power starts later page",
+    drawn_exact("取得・電源") ~= nil
+    and drawn_exact("情報") == nil)
 frame.settings_page = 99
 drawn_texts = {}
 frame:paintTo(make_bb(), 0, 0)
 check("info on last settings page",
     drawn_exact("情報") ~= nil
     and drawn_exact("　バージョン・出典・利用条件") ~= nil)
+
+-- 非ブロッキング照会：偽トランスポートで成功・中止・離脱を確かめる。
+do
+    local body = '{"response":{"flightroute":{'
+        .. '"airline":{"name":"Test Air"},'
+        .. '"origin":{"iata_code":"HND","icao_code":"RJTT",'
+        .. '"name":"Haneda","municipality":"Tokyo"},'
+        .. '"destination":{"iata_code":"KIX",'
+        .. '"icao_code":"RJBB","name":"Kansai",'
+        .. '"municipality":"Izumisano"}}}}'
+    local response = "HTTP/1.1 200 OK\r\n"
+        .. "Content-Type: application/json\r\n"
+        .. "Content-Length: " .. #body .. "\r\n\r\n" .. body
+    local function fake_factory(state)
+        return function(host, port)
+            local conn = {}
+            function conn:connect_step() return "done" end
+            function conn:handshake_step() return "done" end
+            function conn:send_step(data)
+                state.request = data
+                return "done"
+            end
+            function conn:receive_step()
+                if not state.deliver then return "wait" end
+                if state.sent then return "closed" end
+                state.sent = true
+                return "data", response
+            end
+            function conn:close() state.closed = true end
+            state.conn = conn
+            return conn
+        end
+    end
+    frame.screen_id = "flight"
+    -- 成功：照会中は中止ボタンが出て、完了で結果が入る。
+    local ok_state = { deliver = true }
+    frame.route_transport_factory = fake_factory(ok_state)
+    frame:_fetch_route("TEST7", true)
+    check("async route fetching",
+        frame.route_state.status == "fetching")
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("cancel button while fetching",
+        drawn_exact("照会を中止") ~= nil
+        and drawn_exact("経路を再照会") == nil)
+    run_scheduled(50)
+    check("async route done",
+        frame.route_state.status == "done"
+        and frame.route_state.route ~= nil
+        and frame.route_state.route.origin.iata == "HND",
+        frame.route_state.status)
+    check("async route request sent",
+        ok_state.request ~= nil
+        and ok_state.request:find(
+            "GET /v0/callsign/TEST7", 1, true) ~= nil)
+    check("async route conn closed", ok_state.closed == true)
+    -- 中止ボタン：結果が後から届いても表示・キャッシュに入らない。
+    local cancel_state = { deliver = false }
+    frame.route_transport_factory = fake_factory(cancel_state)
+    frame:_fetch_route("TEST9", true)
+    run_scheduled(10)
+    check("async route waiting",
+        frame.route_state.status == "fetching"
+        and frame.route_job ~= nil)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local cancel_text = drawn_exact("照会を中止")
+    check("cancel button present", cancel_text ~= nil)
+    if cancel_text then
+        frame:onTap({ pos = {
+            x = cancel_text.x + 2, y = cancel_text.y + 2 } })
+    end
+    check("route cancelled by button",
+        frame.route_state.status == "cancelled"
+        and frame.route_job == nil
+        and cancel_state.closed == true,
+        frame.route_state.status)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("cancelled message shown",
+        drawn_exact("照会を中止した。") ~= nil)
+    cancel_state.deliver = true
+    run_scheduled(50)
+    check("cancelled result discarded",
+        frame.route_state.status == "cancelled"
+        and frame.route_cache["TEST9"] == nil)
+    -- 照会中に戻る：中止され、結果は捨てられる。
+    local leave_state = { deliver = false }
+    frame.route_transport_factory = fake_factory(leave_state)
+    frame:_fetch_route("TEST8", true)
+    run_scheduled(10)
+    check("async route waiting before leave",
+        frame.route_state.status == "fetching")
+    frame:_on_tab("radar")
+    check("leave cancels route query",
+        frame.screen_id == "radar"
+        and frame.route_job == nil
+        and leave_state.closed == true)
+    leave_state.deliver = true
+    run_scheduled(50)
+    check("left result discarded",
+        frame.route_state.status == "cancelled"
+        and frame.route_cache["TEST8"] == nil)
+    frame.route_transport_factory = nil
+    frame.screen_id = "flight"
+end
 
 -- 信号消失：機体が居なくても最終既知と履歴を表示する。
 frame.aircraft = {}
@@ -529,6 +713,271 @@ for _, d in ipairs(drawn_texts) do
 end
 check("flight placeholder", placeholder_seen)
 frame.detail_ac = saved_detail
+
+--------------------------------------------------------------------------
+-- Phase 3：空港オーバーレイ、キャッシュ管理、自己更新
+--------------------------------------------------------------------------
+
+do
+    local function write_file(path, text)
+        local f = assert(io.open(path, "wb"))
+        f:write(text)
+        f:close()
+    end
+    local function read_file(path)
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local text = f:read("*a")
+        f:close()
+        return text
+    end
+    local function last_shown()
+        return shown[#shown]
+    end
+    local function settings_row(label_part)
+        for _, row in ipairs(frame:_settings_rows()) do
+            if row.label and row.label:find(label_part, 1, true) then
+                return row
+            end
+        end
+        return nil
+    end
+
+    -- 空港データの配置と読み込み。
+    local airports_path =
+        "/tmp/adsb_smoke/settings/adsbradar/airports_jp.json"
+    local fixture_json = '{"meta":{"source":"OurAirports",'
+        .. '"generated_at":"2026-12-19","country":"JP"},'
+        .. '"airports":['
+        .. '{"ident":"RJBB","name":"Kansai International",'
+        .. '"type":"large_airport","lat":34.427299,'
+        .. '"lon":135.244003,"iata":"KIX",'
+        .. '"municipality":"Izumisano"},'
+        .. '{"ident":"RJZZ","name":"Small Field",'
+        .. '"type":"small_airport","lat":34.16,"lon":135.41,'
+        .. '"iata":"","municipality":"Kimino"}],'
+        .. '"runways":['
+        .. '{"airport":"RJBB","le":"06R","he":"24L",'
+        .. '"le_lat":34.42,"le_lon":135.23,'
+        .. '"he_lat":34.435,"he_lon":135.258,'
+        .. '"length_ft":9843,"closed":false},'
+        .. '{"airport":"RJZZ","le":"09","he":"27",'
+        .. '"le_lat":34.16,"le_lon":135.40,'
+        .. '"he_lat":34.16,"he_lon":135.42,'
+        .. '"length_ft":2000,"closed":false}]}'
+    write_file(airports_path, fixture_json)
+    frame:_load_airports()
+    check("airports loaded", frame.airports_state == "ready"
+        and #frame.airports.airports == 2,
+        frame.airports_state)
+    check("airports status text",
+        frame:_airports_status_text():find("2件", 1, true) ~= nil
+        and frame:_airports_status_text()
+            :find("2026-12-19", 1, true) ~= nil,
+        frame:_airports_status_text())
+
+    -- 50kmではコード、30km・10kmでは名称が描かれる。
+    frame:_select_profile("builtin_misato", true)
+    frame:_set_range(50)
+    run_scheduled(20)
+    frame.screen_id = "radar"
+    -- 航空機ラベルとの衝突で空港ラベルが落ちないよう機体を除く。
+    frame.aircraft = {}
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport code label at 50km",
+        drawn_exact("KIX") ~= nil)
+    frame:_set_range(30)
+    run_scheduled(20)
+    frame.aircraft = {}
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport name label at 30km",
+        drawn_exact("Small Field") ~= nil
+        and drawn_exact("KIX") == nil)
+    frame:_set_range(10)
+    run_scheduled(20)
+    frame.aircraft = {}
+    drawn_texts = {}
+    local runway_bb = make_bb()
+    frame:paintTo(runway_bb, 0, 0)
+    check("airport runway label at 10km",
+        drawn_exact("Small Field") ~= nil)
+    -- トグルOFFでは描かれない。
+    frame.settings:set("show_airports", false)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport overlay toggle off",
+        drawn_exact("Small Field") == nil)
+    frame.settings:set("show_airports", true)
+    -- 未配置と破損では黙って無効になり、状態行に出る。
+    os.remove(airports_path)
+    frame:_load_airports()
+    check("airports missing state",
+        frame.airports_state == "missing"
+        and frame:_airports_status_text() == "未配置")
+    local status_row = settings_row("空港データ")
+    check("airports missing settings row", status_row ~= nil
+        and status_row.value == "未配置",
+        status_row and status_row.value)
+    write_file(airports_path, "not json {")
+    frame:_load_airports()
+    check("airports corrupt state",
+        frame.airports_state == "corrupt"
+        and frame:_airports_status_text()
+            :find("破損", 1, true) ~= nil)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport corrupt not drawn",
+        drawn_exact("Small Field") == nil)
+    write_file(airports_path, fixture_json)
+    frame:_load_airports()
+    check("airports restored", frame.airports_state == "ready")
+
+    -- 地図更新の確認ダイアログに概算と差分確認が出る。
+    frame:_confirm_map_update("current")
+    local confirm = last_shown()
+    check("map update confirm estimate", confirm ~= nil
+        and confirm.text:find("概算取得量", 1, true) ~= nil
+        and confirm.text:find("差分確認", 1, true) ~= nil,
+        confirm and confirm.text)
+    if confirm and confirm.cancel_callback then
+        confirm.cancel_callback()
+    end
+    -- 現在の空域の地図更新と進捗の空域名表示。
+    local tiles = frame:_map_update_targets("current")
+    frame:_start_map_update(tiles)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local progress_profile = false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("地図を更新中", 1, true)
+                and d.text:find("紀美野", 1, true) then
+            progress_profile = true
+        end
+    end
+    check("map progress shows profile", progress_profile)
+    run_scheduled(400)
+    check("map update done phase3", frame.map_update == nil)
+    frame:_ensure_background()
+    run_scheduled(20)
+    check("background ready phase3",
+        frame.bg_state == "ready", frame.bg_state)
+
+    -- キャッシュ統計と設定行。
+    frame._cache_stats_cache = nil
+    local stats = frame:_cache_stats()
+    check("cache stats tiles", stats.tiles.count >= 52
+        and stats.tiles.bytes > 0, stats.tiles.count)
+    check("cache stats per profile",
+        stats.per_profile["builtin_misato"] ~= nil
+        and stats.per_profile["builtin_misato"].count >= 1)
+    check("cache settings rows",
+        settings_row("共有タイルキャッシュ") ~= nil
+        and settings_row("キャッシュ合計") ~= nil
+        and settings_row("背景: 紀美野") ~= nil
+        and settings_row("空港・滑走路オーバーレイ") ~= nil
+        and settings_row("アップデートを確認") ~= nil)
+    -- 2回目の更新は全て304で、背景索引は変わらない
+    -- （変更なしでは背景を無効化しない）。
+    local index_path =
+        "/tmp/adsb_smoke/settings/adsbradar/backgrounds/index.txt"
+    local index_before = read_file(index_path)
+    frame:_start_map_update(tiles)
+    run_scheduled(400)
+    check("map update 304 keeps backgrounds",
+        frame.map_update == nil
+        and read_file(index_path) == index_before)
+    -- 空域別背景削除は確認付き。
+    local misato = frame:_current_profile()
+    frame:_confirm_delete_profile_backgrounds(misato)
+    local delete_confirm = last_shown()
+    check("per-profile delete confirm", delete_confirm ~= nil
+        and delete_confirm.text:find("紀美野", 1, true) ~= nil,
+        delete_confirm and delete_confirm.text)
+    delete_confirm.ok_callback()
+    frame._cache_stats_cache = nil
+    local stats2 = frame:_cache_stats()
+    check("per-profile backgrounds deleted",
+        stats2.per_profile["builtin_misato"] == nil
+        or stats2.per_profile["builtin_misato"].count == 0)
+    run_scheduled(20)
+    -- 容量上限：古いタイルが追い出される。
+    local old_tile =
+        "/tmp/adsb_smoke/settings/adsbradar/tiles/8_1_1.adst"
+    write_file(old_tile,
+        "ADST1\netag: -\nfetched: 1\nchecksum: 0\n\n"
+        .. string.rep("x", 5000))
+    frame._cache_stats_cache = nil
+    local total_bytes = frame:_cache_stats().tiles.bytes
+    frame.tile_cap_bytes = total_bytes - 100
+    frame:_start_map_update(
+        frame:_map_update_targets("current"))
+    run_scheduled(400)
+    check("tile cap evicts oldest",
+        frame.map_update == nil
+        and read_file(old_tile) == nil)
+    frame.tile_cap_bytes = 100 * 1024 * 1024
+
+    -- 自己更新：リリースなし／最新版／新版の適用。
+    _G.github_release_mode = "none"
+    frame:_check_update()
+    run_scheduled(20)
+    check("update no release", last_shown() ~= nil
+        and last_shown().text:find(
+            "リリースがまだない", 1, true) ~= nil,
+        last_shown() and last_shown().text)
+    _G.github_release_mode = "equal"
+    frame:_check_update()
+    run_scheduled(20)
+    check("update already latest", last_shown() ~= nil
+        and last_shown().text:find("最新版", 1, true) ~= nil,
+        last_shown() and last_shown().text)
+    -- 新版zipフィクスチャを実際に作る。
+    os.execute("rm -rf /tmp/adsb_update_src /tmp/adsb_update.zip"
+        .. " && mkdir -p /tmp/adsb_update_src/adsbradar.koplugin"
+        .. " /tmp/adsb_smoke/plugins/adsbradar.koplugin")
+    write_file("/tmp/adsb_update_src/adsbradar.koplugin/main.lua",
+        "-- dummy new version\n")
+    write_file("/tmp/adsb_update_src/adsbradar.koplugin/_meta.lua",
+        'return { version = "0.3.1" }\n')
+    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/main.lua",
+        "-- dummy old version\n")
+    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
+        'return { version = "0.3.0" }\n')
+    os.execute("cd /tmp/adsb_update_src"
+        .. " && zip -qr /tmp/adsb_update.zip adsbradar.koplugin")
+    _G.update_zip_bytes = read_file("/tmp/adsb_update.zip")
+    _G.update_zip_size = #_G.update_zip_bytes
+    local profiles_before = read_file(
+        "/tmp/adsb_smoke/settings/adsbradar/profiles.json")
+    _G.github_release_mode = "newer"
+    frame:_check_update()
+    run_scheduled(20)
+    local update_confirm = last_shown()
+    check("update confirm shown", update_confirm ~= nil
+        and update_confirm.text:find("v0.3.1", 1, true) ~= nil
+        and update_confirm.text:find("空港表示", 1, true) ~= nil,
+        update_confirm and update_confirm.text)
+    update_confirm.ok_callback()
+    run_scheduled(20)
+    local new_meta = read_file(
+        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua")
+    local backup_meta = read_file(
+        "/tmp/adsb_smoke/plugins/adsbradar.koplugin.bak/_meta.lua")
+    check("update applied", new_meta ~= nil
+        and new_meta:find("0.3.1", 1, true) ~= nil, new_meta)
+    check("update backup kept", backup_meta ~= nil
+        and backup_meta:find("0.3.0", 1, true) ~= nil,
+        backup_meta)
+    check("update preserves settings",
+        read_file("/tmp/adsb_smoke/settings/adsbradar/profiles.json")
+            == profiles_before)
+    check("update done message", last_shown() ~= nil
+        and last_shown().text:find("再起動", 1, true) ~= nil,
+        last_shown() and last_shown().text)
+    _G.github_release_mode = "none"
+end
 
 -- 閉じると回転が復元され、タイマーが止まる。
 frame:close()

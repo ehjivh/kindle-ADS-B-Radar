@@ -13,6 +13,8 @@ local TileCache = require("adsbradar_tilecache")
 local Background = require("adsbradar_background")
 local History = require("adsbradar_history")
 local Route = require("adsbradar_route")
+local Airports = require("adsbradar_airports")
+local Update = require("adsbradar_update")
 
 local passed, failed = 0, 0
 local failures = {}
@@ -523,10 +525,36 @@ do
         and route.origin.icao == "RJTT"
         and route.destination.iata == "KIX"
         and route.airline == "All Nippon Airways")
+    -- 4文字レターコードは表示しない（IATA＋空港名＋自治体名）。
     check("route airport text",
         Route.airport_text(route.origin)
-            == "RJTT / HND Tokyo Haneda（Tokyo）",
+            == "HND Tokyo Haneda（Tokyo）",
         Route.airport_text(route.origin))
+    check("route airport text no icao",
+        Route.airport_text({ icao = "RJTT" }) == "不明"
+        and Route.airport_text(nil) == "不明")
+    -- 非ブロッキング照会用のHTTP応答解析。
+    local code, body, headers, complete = Route.parse_http(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+        .. "Content-Length: 2\r\n\r\n{}")
+    check("http content-length", code == 200 and body == "{}"
+        and headers["content-type"] == "application/json"
+        and complete == true)
+    local _, body2, _, complete2 = Route.parse_http(
+        "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{}")
+    check("http incomplete", body2 == nil
+        and complete2 == false)
+    local _, body3, _, complete3 = Route.parse_http(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        .. "4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n")
+    check("http chunked", body3 == "Wikipedia"
+        and complete3 == true, body3)
+    local _, _, _, complete4 = Route.parse_http(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+        .. "4\r\nWiki\r\n")
+    check("http chunked incomplete", complete4 == false)
+    check("http garbage", Route.parse_http("hello") == nil
+        and Route.parse_http(nil) == nil)
     local unknown = Profiles.json_decode(
         '{"response":"unknown callsign"}')
     check("route unknown callsign", Route.parse(unknown) == nil)
@@ -537,6 +565,220 @@ do
     local ac = Adsb.normalize({ hex = "abc", lat = 34, lon = 135,
         squawk = "1200" })
     check("squawk normalized", ac.squawk == "1200")
+end
+
+--------------------------------------------------------------------------
+-- 空港・滑走路オーバーレイ（Phase 3）
+--------------------------------------------------------------------------
+
+do
+    local decoded = Profiles.json_decode(
+        '{"meta":{"source":"OurAirports",'
+        .. '"generated_at":"2026-12-19","country":"JP"},'
+        .. '"airports":['
+        .. '{"ident":"RJBB","name":"Kansai International",'
+        .. '"type":"large_airport","lat":34.427299,'
+        .. '"lon":135.244003,"iata":"KIX",'
+        .. '"municipality":"Izumisano"},'
+        .. '{"ident":"RJOO","name":"Osaka Itami",'
+        .. '"type":"large_airport","lat":34.780853,'
+        .. '"lon":135.440829,"iata":"ITM",'
+        .. '"municipality":"Toyonaka"},'
+        .. '{"ident":"RJZZ","name":"Small Field",'
+        .. '"type":"small_airport","lat":34.16,"lon":135.41,'
+        .. '"iata":"","municipality":"Kimino"},'
+        .. '{"ident":"RJXX","name":"Heliport",'
+        .. '"type":"heliport","lat":34.5,"lon":135.5},'
+        .. '{"ident":"RJYY","name":"Bad Coord",'
+        .. '"type":"small_airport","lat":999,"lon":135.5},'
+        .. '{"ident":"RJBB","name":"Duplicate",'
+        .. '"type":"small_airport","lat":34.4,"lon":135.2}'
+        .. '],"runways":['
+        .. '{"airport":"RJBB","le":"06R","he":"24L",'
+        .. '"le_lat":34.42,"le_lon":135.23,'
+        .. '"he_lat":34.435,"he_lon":135.258,'
+        .. '"length_ft":9843,"closed":false},'
+        .. '{"airport":"RJBB","le":"06L","he":"24R",'
+        .. '"le_lat":34.41,"le_lon":135.22,'
+        .. '"he_lat":34.425,"he_lon":135.248,'
+        .. '"length_ft":5000,"closed":true},'
+        .. '{"airport":"RJZZ","le":"09","he":"27",'
+        .. '"le_lat":null,"le_lon":null,'
+        .. '"he_lat":null,"he_lon":null,'
+        .. '"length_ft":2000,"closed":false},'
+        .. '{"airport":"XXXX","le":"01","he":"19",'
+        .. '"le_lat":34.0,"le_lon":135.0,'
+        .. '"he_lat":34.01,"he_lon":135.01,"closed":false}'
+        .. ']}')
+    local data, err = Airports.parse(decoded)
+    check("airports parse", data ~= nil, err)
+    check("airports parse filters invalid",
+        #data.airports == 3, #data.airports)
+    check("airports meta", data.meta.generated_at == "2026-12-19")
+    check("airports runways closed excluded",
+        #data.runways_by_ident.RJBB == 1)
+    check("airports runways no endpoints excluded",
+        data.runways_by_ident.RJZZ == nil)
+    check("airports parse garbage",
+        Airports.parse(nil) == nil
+        and Airports.parse({}) == nil
+        and Airports.parse({ airports = {} }) == nil
+        and Airports.parse("text") == nil)
+    -- 表示方式（仕様書4.6）。
+    check("airport mode code", Airports.display_mode(50) == "code"
+        and Airports.display_mode(200) == "code")
+    check("airport mode name", Airports.display_mode(30) == "name")
+    check("airport mode runway",
+        Airports.display_mode(10) == "runway")
+    check("airport label code iata",
+        Airports.label_text(data.airports[1], "code") == "KIX")
+    check("airport label code fallback ident",
+        Airports.label_text(data.airports[3], "code") == "RJZZ")
+    check("airport label name",
+        Airports.label_text(data.airports[1], "name")
+            == "Kansai International")
+    -- みさと天文台中心からの表示対象。
+    local function dist_from_misato(lat, lon)
+        local dist = Projection.distance_bearing(
+            34.144528, 135.406139, lat, lon)
+        return dist
+    end
+    local at50 = Airports.visible(data, 50, dist_from_misato)
+    check("airports visible 50km", #at50 == 2, #at50)
+    check("airports visible sorted large first",
+        at50[1].airport.ident == "RJBB"
+        and at50[1].label == "KIX"
+        and at50[1].label_allowed)
+    local at10 = Airports.visible(data, 10, dist_from_misato)
+    check("airports visible 10km", #at10 == 1
+        and at10[1].airport.ident == "RJZZ"
+        and at10[1].mode == "runway"
+        and at10[1].runways == nil)
+    -- 関空中心10kmでは滑走路が付く。
+    local function dist_from_kix(lat, lon)
+        local dist = Projection.distance_bearing(
+            34.427299, 135.244003, lat, lon)
+        return dist
+    end
+    local kix10 = Airports.visible(data, 10, dist_from_kix)
+    check("airports runway attached", #kix10 == 1
+        and kix10[1].runways ~= nil
+        and #kix10[1].runways == 1)
+    -- 線分の円クリップ。
+    local x1, y1, x2, y2 = Airports.clip_segment_circle(
+        -20, 0, 20, 0, 10)
+    check("clip segment diameter",
+        x1 == -10 and x2 == 10 and y1 == 0 and y2 == 0)
+    check("clip segment outside",
+        Airports.clip_segment_circle(20, 20, 30, 30, 10) == nil)
+    local ix1, _, ix2 = Airports.clip_segment_circle(
+        -5, 0, 5, 0, 10)
+    check("clip segment inside", ix1 == -5 and ix2 == 5)
+end
+
+--------------------------------------------------------------------------
+-- 自己更新の版比較とリリース解析（Phase 3）
+--------------------------------------------------------------------------
+
+do
+    check("version compare newer",
+        Update.compare_versions("v0.3.1", "0.3.0") == 1
+        and Update.is_newer("v0.3.1", "0.3.0"))
+    check("version compare equal",
+        Update.compare_versions("v0.3.0", "0.3.0") == 0
+        and not Update.is_newer("0.3.0", "v0.3.0"))
+    check("version compare older",
+        Update.compare_versions("0.2.9", "0.3.0") == -1)
+    check("version compare lengths",
+        Update.compare_versions("1.0", "0.9.9") == 1
+        and Update.compare_versions("0.3", "0.3.0") == 0)
+    local release = Update.parse_release(Profiles.json_decode(
+        '{"tag_name":"v0.3.1","name":"Phase 3",'
+        .. '"body":"## 変更\\n- 空港表示\\n- [詳細](https://x)",'
+        .. '"zipball_url":"https://api.github.com/zipball",'
+        .. '"assets":['
+        .. '{"name":"other.zip",'
+        .. '"browser_download_url":"https://x/other.zip",'
+        .. '"size":10},'
+        .. '{"name":"adsbradar-v0.3.1.zip",'
+        .. '"browser_download_url":"https://x/adsbradar.zip",'
+        .. '"size":12345}]}'))
+    check("release parse asset preferred", release ~= nil
+        and release.tag == "v0.3.1"
+        and release.asset_name == "adsbradar-v0.3.1.zip"
+        and release.asset_url == "https://x/adsbradar.zip"
+        and release.asset_size == 12345)
+    local zipball = Update.parse_release(Profiles.json_decode(
+        '{"tag_name":"v0.4.0","assets":[],'
+        .. '"zipball_url":"https://api.github.com/zipball"}'))
+    check("release parse zipball fallback", zipball ~= nil
+        and zipball.asset_url == "https://api.github.com/zipball"
+        and zipball.asset_size == nil)
+    check("release parse garbage",
+        Update.parse_release(nil) == nil
+        and Update.parse_release({}) == nil
+        and Update.parse_release({ tag_name = "" }) == nil)
+    local notes = Update.summarize_notes(release.notes)
+    check("release notes summary", notes ~= nil
+        and notes:find("変更", 1, true) ~= nil
+        and notes:find("・空港表示", 1, true) ~= nil
+        and notes:find("詳細", 1, true) ~= nil
+        and not notes:find("https://x", 1, true), notes)
+    check("release notes empty",
+        Update.summarize_notes(nil) == nil
+        and Update.summarize_notes("") == nil
+        and Update.summarize_notes("\n\n") == nil)
+end
+
+--------------------------------------------------------------------------
+-- キャッシュ概算・追い出し・背景キー分解（Phase 3）
+--------------------------------------------------------------------------
+
+do
+    local tiles = {
+        { z = 10, x = 1, y = 1 }, { z = 10, x = 1, y = 2 },
+        { z = 8, x = 1, y = 1 },
+    }
+    local est, uncached = TileCache.estimate_bytes(tiles,
+        function(t) return t.z == 8 end)
+    check("estimate uncached only", uncached == 2
+        and est == 2 * 51 * 1024, est)
+    local est0, uncached0 = TileCache.estimate_bytes(tiles,
+        function() return true end)
+    check("estimate all cached", est0 == 0 and uncached0 == 0)
+    -- 追い出し：古い順、保護対象は残す。
+    local entries = {
+        { name = "a.adst", bytes = 60, fetched = 100 },
+        { name = "b.adst", bytes = 60, fetched = 200 },
+        { name = "c.adst", bytes = 60, fetched = 300 },
+    }
+    local evict, freed = TileCache.plan_eviction(
+        entries, 100, nil)
+    check("eviction oldest first", #evict == 2
+        and evict[1] == "a.adst" and evict[2] == "b.adst"
+        and freed == 120)
+    local evict2 = TileCache.plan_eviction(
+        entries, 100, { ["a.adst"] = true })
+    check("eviction protects", #evict2 == 2
+        and evict2[1] == "b.adst" and evict2[2] == "c.adst")
+    local evict3, freed3 = TileCache.plan_eviction(
+        entries, 1000, nil)
+    check("eviction under cap", #evict3 == 0 and freed3 == 0)
+    check("tile cap 100MB",
+        TileCache.CAP_BYTES == 100 * 1024 * 1024)
+    -- 背景キーの分解。
+    local key = Background.key(
+        { id = "builtin_misato", lat = 34.144528,
+          lon = 135.406139 }, 50, "WADLR", 760)
+    local parsed = Background.parse_key(key)
+    check("background key parse", parsed ~= nil
+        and parsed.profile_id == "builtin_misato"
+        and parsed.range_km == 50
+        and parsed.layer_sig == "WADLR"
+        and parsed.size_px == 760)
+    check("background key parse garbage",
+        Background.parse_key("nonsense") == nil
+        and Background.parse_key(nil) == nil)
 end
 
 print(string.format("passed %d, failed %d", passed, failed))

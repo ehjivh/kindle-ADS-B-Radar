@@ -1,6 +1,10 @@
-# Fetched data is never committed (code-only distribution, D-01)
+# 取得データはコミットしない（コードのみ配布、決定D-01）
 phase0/tiles/
 *.pbf
 !phase0/adsbprobe.koplugin/samples/*.pbf
 *.zip
 __pycache__/
+# 空港データ（利用者がtools/extract_airports.pyで生成する）
+airports_jp.json
+airports.csv
+runways.csv
