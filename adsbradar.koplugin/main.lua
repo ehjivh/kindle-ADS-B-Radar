@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.0（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.1（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.2.0"
+local VERSION = "1.2.1"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -75,6 +75,19 @@ local LIGHT_GRAY = COLOR_LIGHT_GRAY
 local DARK_GRAY = COLOR_DARK_GRAY
 local DARK_MODE = false
 
+-- 項目ラベル用の濃い灰（#333相当）。COLOR_DARK_GRAYは実機では
+-- 薄く見えるため、Color8で直接指定し、使えない環境では
+-- COLOR_DARK_GRAYへ落とす。ダークモードでは薄い灰（#CCC相当）。
+local function label_gray(dark)
+    if Blitbuffer.Color8 then
+        local ok, color = pcall(Blitbuffer.Color8,
+            dark and 0xCC or 0x33)
+        if ok and color then return color end
+    end
+    return dark and COLOR_LIGHT_GRAY or COLOR_DARK_GRAY
+end
+local LABEL_GRAY = label_gray(false)
+
 local function apply_palette(dark)
     DARK_MODE = dark and true or false
     if DARK_MODE then
@@ -89,6 +102,7 @@ local function apply_palette(dark)
         DARK_GRAY = COLOR_DARK_GRAY
     end
     GRAY = COLOR_GRAY
+    LABEL_GRAY = label_gray(DARK_MODE)
 end
 
 -- 4ビット階調（0=黒〜15=白）からBlitbufferの色への変換。
@@ -712,6 +726,7 @@ function Frame:init()
     self.history = History.new()
     self.detail_ac = nil -- 便詳細の最終既知スナップショット
     self.detail_seen_at = nil -- その機体を最後に見た取得時刻
+    self.detail_pos_full = false -- 位置のフル桁表示（行タップで切替）
     self.route_cache = {} -- callsign -> {at=, route=}（メモリ内のみ）
     self.route_state = nil -- {callsign=, status=, route=}
     self.route_job = nil -- 実行中の非ブロッキング照会
@@ -3091,6 +3106,8 @@ end
 -- 便詳細を開く。推定経路の照会はこのときだけ行う。
 function Frame:_open_flight()
     self.screen_id = "flight"
+    -- 位置は開くたびに小数第3位の既定へ戻す。
+    self.detail_pos_full = false
     UIManager:setDirty(self, "full")
     local ac = self.detail_ac
     if ac and Route.usable_callsign(ac.callsign) then
@@ -3461,60 +3478,98 @@ function Frame:_paint_flight(bb, L)
         freshness = string.format("信号消失：%s秒前",
             age and tostring(age) or "不明")
     end
+    -- 第3要素が真の行は値を太字で強調する。
     local rows = {
         { "コールサイン", Adsb.clean_callsign(ac.callsign)
-                or "不明" },
+                or "不明", true },
         { "ICAOアドレス", ac.hex },
         { "登録番号", ac.registration or "不明" },
         { "機種", ac.type_code or "不明" },
-        { "高度", alt_text() },
+        { "高度", alt_text(), true },
         { "地上速度", speed_text() },
         { "針路", ac.track_deg and string.format("%d°",
             math.floor(ac.track_deg + 0.5)) or "不明" },
         { "昇降率", ac.baro_rate_fpm and string.format(
-            "%+d ft/min", math.floor(ac.baro_rate_fpm)) or "不明" },
+            "%+d ft/min", math.floor(ac.baro_rate_fpm))
+            or "不明", true },
         { "スコーク", ac.squawk or "不明" },
         { "中心からの距離", string.format("%.1f km", dist) },
         { "中心からの方位", string.format("%d°",
             math.floor(bearing + 0.5)) },
-        { "位置", string.format("%.5f, %.5f", ac.lat, ac.lon) },
-        { "データ鮮度", freshness },
+        { "位置", Adsb.position_text(ac.lat, ac.lon,
+            self.detail_pos_full) },
+        { "データ鮮度", freshness, true },
     }
-    -- 左列：項目と値を下線区切りで並べる。文字は線から離す。
-    local left_w = math.floor(640 * scale)
-    local label_w = math.floor(264 * scale)
+    -- 左列：項目と値を1pxの区切り線で並べる（空港タブの表と
+    -- 同じ地・線・文字色。ゼブラストライプは使わない）。
+    -- ラベルは濃い灰、値は黒とし、省略記号では切らない。
+    local left_w = math.floor(620 * scale)
+    local label_w = math.floor(250 * scale)
     local row_h = math.floor(54 * scale)
     local row_size = math.floor(19 * scale)
     local ry = y
     for _, row in ipairs(rows) do
-        draw_text(bb, row[1], L.margin,
-            ry + math.floor(6 * scale), row_size, true, DARK_GRAY)
-        draw_fit(bb, row[2], L.margin + label_w,
-            ry + math.floor(6 * scale), left_w - label_w,
-            row_size, false, BLACK)
-        local line_y = ry + row_h - math.floor(8 * scale)
-        bb:paintRect(L.margin, line_y, left_w, 2, LIGHT_GRAY)
+        local text_y = ry + math.floor(8 * scale)
+        draw_text(bb, row[1], L.margin, text_y,
+            row_size, true, LABEL_GRAY)
+        draw_cell(bb, row[2], L.margin + label_w, text_y,
+            left_w - label_w, row_size, row[3] or false, BLACK)
+        if row[1] == "位置" then
+            -- 行タップで小数第3位とフル桁（第6位）を切り替える。
+            self:_add_button({
+                x = L.margin, y = ry, w = left_w, h = row_h,
+            }, function()
+                self.detail_pos_full = not self.detail_pos_full
+                UIManager:setDirty(self, "ui")
+            end)
+        end
+        bb:paintRect(L.margin, ry + row_h - 1, left_w, 1, GRAY)
         ry = ry + row_h
     end
-    -- 右列：高度履歴スパークラインと推定経路。
-    local rx = L.margin + left_w + math.floor(48 * scale)
+    -- 右列：高度履歴スパークラインと推定経路。外周の余白と
+    -- 列間のガターは左列・画面全体と揃える。
+    local rx = L.margin + left_w + math.floor(56 * scale)
     local rw = L.w - rx - L.margin
-    local spark_y = y
-    -- 見出しはグラフ枠から離して少し上へ置く（実機確認）。
-    draw_text(bb, "高度履歴", rx,
-        spark_y - math.floor(10 * scale),
-        math.floor(20 * scale), true, BLACK)
-    spark_y = spark_y + math.floor(40 * scale)
-    local spark_h = math.floor(250 * scale)
-    bb:paintRect(rx, spark_y, rw, 2, BLACK)
-    bb:paintRect(rx, spark_y + spark_h - 2, rw, 2, BLACK)
-    bb:paintRect(rx, spark_y, 2, spark_h, BLACK)
-    bb:paintRect(rx + rw - 2, spark_y, 2, spark_h, BLACK)
+    local spark_h = math.floor(280 * scale)
     local points = self.history:points(ac.hex)
     local gap_s = self:_interval() * 2
     local spark = History.sparkline(points,
         rw - math.floor(16 * scale),
         spark_h - math.floor(16 * scale), gap_s)
+    local function axis_alt(ft)
+        if units == "metric" then
+            return string.format("%d m",
+                math.floor(ft * 0.3048 + 0.5))
+        end
+        return string.format("%d ft", math.floor(ft + 0.5))
+    end
+    -- 見出し行：最高・最低・現在は枠の外（見出し行）に置き、
+    -- 折れ線と重ねない。現在高度は単位設定に従う。
+    local head_size = math.floor(20 * scale)
+    local head_dimen = draw_text(bb, "高度履歴", rx, y,
+        head_size, true, BLACK)
+    local stats = {}
+    if #spark.segments > 0 then
+        stats[#stats + 1] = "最高 " .. axis_alt(spark.max_alt)
+        stats[#stats + 1] = "最低 " .. axis_alt(spark.min_alt)
+    end
+    if ac.ground then
+        stats[#stats + 1] = "現在 地上"
+    elseif ac.alt_ft then
+        stats[#stats + 1] = "現在 " .. axis_alt(ac.alt_ft)
+    end
+    if #stats > 0 then
+        local stats_x = rx + head_dimen.w
+            + math.floor(24 * scale)
+        draw_cell(bb, table.concat(stats, " / "), stats_x,
+            y + math.floor(4 * scale), rx + rw - stats_x,
+            math.floor(16 * scale), false, LABEL_GRAY)
+    end
+    local spark_y = y + math.floor(44 * scale)
+    bb:paintRect(rx, spark_y, rw, 2, BLACK)
+    bb:paintRect(rx, spark_y + spark_h - 2, rw, 2, BLACK)
+    bb:paintRect(rx, spark_y, 2, spark_h, BLACK)
+    bb:paintRect(rx + rw - 2, spark_y, 2, spark_h, BLACK)
     if #spark.segments == 0 then
         draw_text_centered(bb, "履歴なし（受信を続けると蓄積される）",
             rx + math.floor(rw / 2),
@@ -3535,42 +3590,40 @@ function Frame:_paint_flight(bb, L)
                     3, BLACK)
             end
         end
-        local function axis_alt(ft)
-            if units == "metric" then
-                return string.format("%d m",
-                    math.floor(ft * 0.3048 + 0.5))
-            end
-            return string.format("%d ft", math.floor(ft + 0.5))
-        end
-        draw_text(bb, "最高 " .. axis_alt(spark.max_alt),
-            rx + math.floor(10 * scale),
-            spark_y + math.floor(4 * scale),
-            math.floor(15 * scale), false, DARK_GRAY)
-        draw_text(bb, "最低 " .. axis_alt(spark.min_alt),
-            rx + math.floor(10 * scale),
-            spark_y + spark_h - math.floor(40 * scale),
-            math.floor(15 * scale), false, DARK_GRAY)
+        -- 最新点を四角で示す（現在高度の位置）。
+        local last_segment = spark.segments[#spark.segments]
+        local last_point = last_segment[#last_segment]
+        bb:paintRect(ox + last_point.x - 4,
+            oy + last_point.y - 4, 9, 9, BLACK)
         local span_min = math.max(1,
             math.floor((spark.t1 - spark.t0) / 60 + 0.5))
         draw_text(bb, string.format(
             "過去約%d分（欠測区間は線を引かない）", span_min),
-            rx, spark_y + spark_h + math.floor(10 * scale),
+            rx, spark_y + spark_h + math.floor(12 * scale),
             math.floor(15 * scale), false, DARK_GRAY)
     end
-    -- 推定経路（adsbdb）。推定である旨を明示する。
+    -- 推定経路（adsbdb）。推定である旨を明示する。空港は
+    -- 空港タブと同じ短い都市名で示し、省略記号では切らない。
     local route_y = spark_y + spark_h + math.floor(64 * scale)
     draw_text(bb, "推定経路（adsbdb）", rx, route_y,
         math.floor(20 * scale), true, BLACK)
     route_y = route_y + math.floor(42 * scale)
     local state = self.route_state
     local route_size = math.floor(18 * scale)
-    local function route_line(text, bold)
-        -- 空港名が長い場合は2行まで折り返す。
-        for _, line in ipairs(wrap_text(text, route_size,
-                bold or false, rw, 2)) do
-            draw_text(bb, line, rx, route_y, route_size,
-                bold or false, BLACK)
-            route_y = route_y + math.floor(36 * scale)
+    local function route_line(text)
+        -- 収まらない場合は字を小さくし、それでも収まらなければ
+        -- 折り返す。省略記号は使わない。
+        if text_dimen(text, 11, false).w > rw then
+            for _, line in ipairs(wrap_text(text, route_size,
+                    false, rw, 3)) do
+                draw_text(bb, line, rx, route_y, route_size,
+                    false, BLACK)
+                route_y = route_y + math.floor(38 * scale)
+            end
+        else
+            draw_cell(bb, text, rx, route_y, rw, route_size,
+                false, BLACK)
+            route_y = route_y + math.floor(38 * scale)
         end
     end
     if not Route.usable_callsign(ac.callsign) then
@@ -3585,49 +3638,68 @@ function Frame:_paint_flight(bb, L)
         if state.route.airline then
             route_line(state.route.airline)
         end
-        route_line("出発：" .. Route.airport_text(
-            state.route.origin))
-        route_line("到着：" .. Route.airport_text(
-            state.route.destination))
+        route_line("出発：" .. Route.airport_short_text(
+            state.route.origin, AirLabs.short_name))
+        route_line("到着：" .. Route.airport_short_text(
+            state.route.destination, AirLabs.short_name))
     else
         route_line("経路情報なし。")
     end
-    route_y = route_y + math.floor(6 * scale)
-    draw_fit(bb,
+    -- 免責注記は小さく、行間を空け、下のアクション行や枠に
+    -- 接しない位置に置く。
+    route_y = route_y + math.floor(14 * scale)
+    local note_size = math.floor(14 * scale)
+    draw_cell(bb,
         "コールサインからの推定であり、実際の飛行と",
-        rx, route_y, rw, math.floor(15 * scale), false, DARK_GRAY)
-    route_y = route_y + math.floor(28 * scale)
-    draw_fit(bb, "異なる場合がある。",
-        rx, route_y, rw, math.floor(15 * scale), false, DARK_GRAY)
-    route_y = route_y + math.floor(44 * scale)
+        rx, route_y, rw, note_size, false, DARK_GRAY)
+    route_y = route_y + math.floor(26 * scale)
+    draw_cell(bb, "異なる場合がある。",
+        rx, route_y, rw, note_size, false, DARK_GRAY)
+
+    -- 下部アクション行：左に経路照会、右にテレメトリ更新。
+    -- レーダーへは下部タブで戻るため、戻るボタンは置かない。
+    local action_y = L.content_h - math.floor(84 * scale)
+    local action_h = math.floor(64 * scale)
+    local action_w = math.floor(320 * scale)
     if Route.usable_callsign(ac.callsign) then
         -- 照会中は中止ボタン、それ以外は再照会ボタン。
         if state and state.status == "fetching" then
             self:_draw_button(bb, L, {
-                x = rx, y = route_y,
-                w = math.floor(260 * scale),
-                h = math.floor(60 * scale),
+                x = L.margin, y = action_y,
+                w = action_w, h = action_h,
             }, "照会を中止", false, function()
                 self:_cancel_route_query(true)
             end)
         else
             self:_draw_button(bb, L, {
-                x = rx, y = route_y,
-                w = math.floor(260 * scale),
-                h = math.floor(60 * scale),
+                x = L.margin, y = action_y,
+                w = action_w, h = action_h,
             }, "経路を再照会", false, function()
                 self:_fetch_route(ac.callsign, true)
             end)
         end
+    else
+        -- コールサインが無ければ照会できないことを灰色で示す。
+        bb:paintRect(L.margin, action_y, action_w, 2, GRAY)
+        bb:paintRect(L.margin, action_y + action_h - 2,
+            action_w, 2, GRAY)
+        bb:paintRect(L.margin, action_y, 2, action_h, GRAY)
+        bb:paintRect(L.margin + action_w - 2, action_y,
+            2, action_h, GRAY)
+        local label = "経路を再照会"
+        local label_size = math.floor(19 * scale)
+        local dimen = text_dimen(label, label_size, true)
+        draw_text(bb, label,
+            L.margin + math.floor((action_w - dimen.w) / 2),
+            action_y + math.floor((action_h - dimen.h) / 2),
+            label_size, true, GRAY)
     end
-    -- レーダーへ戻るボタン（下部タブでも戻れる）。
     self:_draw_button(bb, L, {
-        x = L.margin,
-        y = L.content_h - math.floor(84 * scale),
-        w = math.floor(300 * scale),
-        h = math.floor(64 * scale),
-    }, "レーダーへ戻る", false, function()
-        self:_on_tab("radar")
+        x = L.w - L.margin - action_w, y = action_y,
+        w = action_w, h = action_h,
+    }, "テレメトリ更新", false, function()
+        -- 次回ポーリングを待たず、その場で航空機を取得し直す。
+        self:_fetch_now()
     end)
 end
 

@@ -52,6 +52,17 @@ function Adsb.clean_callsign(s)
     return s
 end
 
+-- 便詳細の位置表示。既定は小数第3位（約100 m）までとし、
+-- full時は第6位まで出す。行タップで切り替える（仕様書6.2）。
+function Adsb.position_text(lat, lon, full)
+    lat, lon = tonumber(lat), tonumber(lon)
+    if lat == nil or lon == nil then return "不明" end
+    if full then
+        return string.format("%.6f, %.6f", lat, lon)
+    end
+    return string.format("%.3f, %.3f", lat, lon)
+end
+
 -- adsb.fiの生の航空機レコード1件を正規化する。位置のない
 -- レコードではnilを返す（プロットしない、仕様書5.3）。
 function Adsb.normalize(raw)

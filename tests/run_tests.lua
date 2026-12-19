@@ -506,11 +506,31 @@ do
         #spark.segments)
     check("sparkline minmax", spark.min_alt == 9000
         and spark.max_alt == 11000)
+    -- Y軸には高度幅の10%の余白が上下に付く（軸8800〜11200）。
+    check("sparkline axis padding",
+        spark.axis_min == 8800 and spark.axis_max == 11200,
+        tostring(spark.axis_min) .. "/" .. tostring(spark.axis_max))
     check("sparkline scaling",
         spark.segments[1][1].x == 0
         and spark.segments[2][2].x == 100
-        and spark.segments[1][2].y == 0
-        and spark.segments[2][1].y == 50)
+        and spark.segments[1][2].y == 4
+        and spark.segments[2][1].y == 46)
+    -- 最高・最低点は上下枠（y=0／y=h-1）に張り付かない。
+    check("sparkline off frame edges",
+        spark.segments[1][2].y > 0
+        and spark.segments[2][1].y < 50)
+    -- 高度幅が小さい場合は軸の幅を最低1000 ft確保する。
+    local narrow = History.sparkline({
+        { t = 0, alt_ft = 7475 }, { t = 60, alt_ft = 7575 },
+    }, 101, 51, 120)
+    check("sparkline min axis span",
+        narrow.axis_max - narrow.axis_min == 1000
+        and narrow.axis_min == 7025
+        and narrow.axis_max == 8025,
+        tostring(narrow.axis_min) .. "/" .. tostring(narrow.axis_max))
+    check("sparkline narrow off edges",
+        narrow.segments[1][1].y < 50
+        and narrow.segments[1][2].y > 0)
     local empty = History.sparkline(
         { { t = 0 }, { t = 20 } }, 100, 50, 40)
     check("sparkline no altitude", #empty.segments == 0)
@@ -547,14 +567,34 @@ do
         and route.destination.iata == "KIX"
         and route.airline == "All Nippon Airways")
     -- 4文字レターコードは表示しない。
-    -- 形式は「IATAコード / 空港名 / 自治体名」。
-    check("route airport text",
-        Route.airport_text(route.origin)
-            == "HND / Tokyo Haneda / Tokyo",
-        Route.airport_text(route.origin))
-    check("route airport text no icao",
-        Route.airport_text({ icao = "RJTT" }) == "不明"
-        and Route.airport_text(nil) == "不明")
+    -- 形式は空港タブと統一した「IATAコード 短い都市名」。
+    check("route airport short text",
+        Route.airport_short_text(route.origin, AirLabs.short_name)
+            == "HND 羽田",
+        Route.airport_short_text(route.origin, AirLabs.short_name))
+    check("route airport short text pvg kix",
+        Route.airport_short_text({
+            iata = "PVG",
+            name = "Shanghai Pudong International Airport",
+            municipality = "Shanghai",
+        }, AirLabs.short_name) == "PVG 上海浦東"
+        and Route.airport_short_text(route.destination,
+            AirLabs.short_name) == "KIX 関西")
+    -- 短い都市名が得られなければ空港名をそのまま付け、
+    -- 省略記号では切らない。
+    check("route airport short fallback name",
+        Route.airport_short_text({
+            iata = "XYZ",
+            name = "Some Very Long International Airport Name",
+        }, AirLabs.short_name)
+            == "XYZ Some Very Long International Airport Name")
+    check("route airport short no icao",
+        Route.airport_short_text({ icao = "RJTT" },
+            AirLabs.short_name) == "不明"
+        and Route.airport_short_text(nil,
+            AirLabs.short_name) == "不明"
+        and Route.airport_short_text({ iata = "XYZ" },
+            AirLabs.short_name) == "XYZ")
     -- 近傍推定の行用「出発IATA → 到着IATA」。
     check("route iata pair", Route.iata_pair_text(route)
         == "HND → KIX", Route.iata_pair_text(route))
@@ -888,6 +928,17 @@ do
     check("route query rejects placeholder",
         Route.usable_callsign("@@@@@@@@") == nil
         and Route.build_url("@@@@@@@@") == nil)
+    -- 便詳細の位置は既定で小数第3位、フル桁は第6位。
+    check("position text 3 decimals",
+        Adsb.position_text(34.12521, 134.55156)
+            == "34.125, 134.552",
+        Adsb.position_text(34.12521, 134.55156))
+    check("position text full",
+        Adsb.position_text(34.12521, 134.55156, true)
+            == "34.125210, 134.551560")
+    check("position text unknown",
+        Adsb.position_text(nil, 134.5) == "不明"
+        and Adsb.position_text(34.5, nil, true) == "不明")
 end
 
 

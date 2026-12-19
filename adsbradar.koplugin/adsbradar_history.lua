@@ -102,8 +102,12 @@ end
 -- 高度スパークラインの描画用変換。標本列を幅w・高さhの矩形へ
 -- 写し、欠測（間隔がgap_s超）で線分列を分ける。補間はしない。
 -- 高度のない標本（地上など）は欠測として扱う。
+-- Y軸には上下へ余白を取る（高度幅の10%、ただし軸の幅は
+-- 最低1000 ft）ため、折れ線が上下枠に張り付かない。
 -- 戻り値：{segments={{ {x=,y=},... },...}, min_alt=, max_alt=,
---          t0=, t1=}。描ける点が無ければsegmentsは空。
+--          axis_min=, axis_max=, t0=, t1=}。
+-- min_alt／max_altは実測の最高・最低、axis_*は余白込みの軸範囲。
+-- 描ける点が無ければsegmentsは空。
 function History.sparkline(points, w, h, gap_s)
     local result = { segments = {} }
     local usable = {}
@@ -121,14 +125,19 @@ function History.sparkline(points, w, h, gap_s)
     end
     result.t0, result.t1 = t0, t1
     result.min_alt, result.max_alt = min_alt, max_alt
-    -- 高度幅が小さい場合は上下に余裕を持たせ、線が潰れないようにする。
+    -- 上下に余白を取り、最高・最低点が枠に張り付かないように
+    -- する。余白は高度幅の10%を基本とし、軸の幅が1000 ftに
+    -- 満たない場合はその分を上下へ均等に足す（水平飛行でも
+    -- 線が潰れず、中央に来る）。
     local span = max_alt - min_alt
-    if span < 1000 then
-        local pad = (1000 - span) / 2
-        min_alt = min_alt - pad
-        max_alt = max_alt + pad
-        span = max_alt - min_alt
+    local pad = span * 0.10
+    if span + 2 * pad < 1000 then
+        pad = (1000 - span) / 2
     end
+    local axis_min = min_alt - pad
+    local axis_max = max_alt + pad
+    result.axis_min, result.axis_max = axis_min, axis_max
+    span = axis_max - axis_min
     local tspan = t1 - t0
     local segment = nil
     local prev = nil
@@ -140,7 +149,7 @@ function History.sparkline(points, w, h, gap_s)
             x = math.floor(w / 2)
         end
         local y = math.floor(
-            (1 - (p.alt_ft - min_alt) / span) * (h - 1) + 0.5)
+            (1 - (p.alt_ft - axis_min) / span) * (h - 1) + 0.5)
         if prev == nil or (gap_s and p.t - prev.t > gap_s) then
             segment = {}
             result.segments[#result.segments + 1] = segment

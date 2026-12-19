@@ -76,19 +76,28 @@ function Route.parse(decoded)
     }
 end
 
--- 空港1件の表示行。「IATAコード / 空港名 / 自治体名」の形式
--- （2026-12-19実機確認）。欠けた要素は省く。4文字レター
--- コード（空港ICAOコード）は表示しない。
-function Route.airport_text(airport)
+-- 空港1件の表示行。「PVG 上海浦東」「KIX 関西」のように
+-- IATAコードと短い都市名で示す（空港タブと統一、仕様書6.2）。
+-- short_name_fnは (iata, 空港名) から短い都市名を返す関数
+-- （main.luaがAirLabs.short_nameを渡す）。短い都市名が
+-- 得られない場合はadsbdbの空港名をそのまま付け、省略記号では
+-- 切らない（描画側で字を小さくするか折り返す）。
+-- 4文字レターコード（空港ICAOコード）は表示しない。
+function Route.airport_short_text(airport, short_name_fn)
     if not airport then return "不明" end
-    local parts = {}
-    if airport.iata then parts[#parts + 1] = airport.iata end
-    if airport.name then parts[#parts + 1] = airport.name end
-    if airport.municipality then
-        parts[#parts + 1] = airport.municipality
+    local iata = trim(airport.iata)
+    if iata then
+        local short = short_name_fn
+            and short_name_fn(iata, airport.name) or nil
+        if short then
+            return iata .. " " .. short
+        end
+        if airport.name then
+            return iata .. " " .. airport.name
+        end
+        return iata
     end
-    if #parts == 0 then return "不明" end
-    return table.concat(parts, " / ")
+    return airport.name or airport.municipality or "不明"
 end
 
 -- 近傍推定の行に表示する「出発IATA → 到着IATA」。

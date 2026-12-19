@@ -24,6 +24,8 @@ local Blitbuffer = {
     COLOR_BLACK = 0, COLOR_WHITE = 15, COLOR_GRAY = 8,
     COLOR_LIGHT_GRAY = 12, COLOR_DARK_GRAY = 4,
     TYPE_BB8 = 8,
+    -- ラベル色（#333／#CCC）の直接指定を値そのままで記録する。
+    Color8 = function(v) return v end,
     new = function(w, h, t) return make_bb() end,
 }
 package.preload["ffi/blitbuffer"] = function() return Blitbuffer end
@@ -58,7 +60,7 @@ end
 
 package.preload["ui/font"] = function()
     return { getFace = function(self, name, size)
-        return { size = size } end }
+        return { size = size, name = name } end }
 end
 
 package.preload["ui/geometry"] = function()
@@ -127,6 +129,7 @@ package.preload["ui/widget/textwidget"] = function()
         drawn_texts[#drawn_texts + 1] = {
             text = self.text, size = self.face.size, x = x, y = y,
             fgcolor = self.fgcolor,
+            bold = self.face.name == "tfont",
         }
     end
     function TW:free() end
@@ -289,6 +292,7 @@ package.preload["ssl.https"] = function()
                     .. '"icao_code":"RJBB","name":"Kansai",'
                     .. '"municipality":"Izumisano"}}}}'
             elseif req.url:find("adsb.fi", 1, true) then
+                _G.adsbfi_requests = (_G.adsbfi_requests or 0) + 1
                 body = '{"ac":['
                     .. '{"hex":"abc123","flight":"TEST1",'
                     .. '"lat":34.30,"lon":135.40,"alt_baro":20000,'
@@ -417,10 +421,96 @@ if item then
         and flight_text("ICAOアドレス") ~= nil)
     check("flight sparkline title",
         flight_text("高度履歴") ~= nil)
+    -- 最高・最低・現在はグラフ枠の外（見出し行）にある。
+    -- 枠上端は見出し行の下（y=156）であり、統計はその上。
+    local spark_stats = flight_text("最高")
+    check("flight sparkline stats in header",
+        spark_stats ~= nil
+        and spark_stats.text
+            == "最高 20000 ft / 最低 20000 ft / 現在 20000 ft"
+        and spark_stats.y < 156
+        and spark_stats.x > flight_text("高度履歴").x,
+        spark_stats and spark_stats.text)
+    check("flight sparkline span note",
+        flight_text("過去約1分（欠測区間は線を引かない）") ~= nil)
+    -- 経路は空港タブと同じ短い都市名で、省略記号を使わない。
     check("flight route labeled",
         flight_text("推定経路（adsbdb）") ~= nil
-        and flight_text("出発：HND / Haneda / Tokyo") ~= nil
-        and flight_text("到着：KIX / Kansai / Izumisano") ~= nil)
+        and flight_text("Test Air") ~= nil
+        and flight_text("出発：HND 羽田") ~= nil
+        and flight_text("到着：KIX 関西") ~= nil)
+    local flight_ellipsis = false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("…", 1, true)
+                or d.text:find("Izumisano", 1, true)
+                or d.text:find("Tokyo", 1, true) then
+            flight_ellipsis = true
+        end
+    end
+    check("flight no ellipsis truncation", not flight_ellipsis)
+    -- ラベルは濃い灰（#333=51）、値は黒。重要項目は太字。
+    local function flight_exact(text)
+        for _, d in ipairs(drawn_texts) do
+            if d.text == text then return d end
+        end
+        return nil
+    end
+    check("flight label dark gray value black",
+        flight_exact("コールサイン").fgcolor == 51
+        and flight_exact("位置").fgcolor == 51
+        and flight_exact("TEST1").fgcolor == 0
+        and flight_exact("JA123A").fgcolor == 0)
+    check("flight emphasized rows bold",
+        flight_exact("TEST1").bold
+        and flight_exact("20000 ft（FL200）").bold
+        and flight_exact("+500 ft/min").bold
+        and flight_exact("受信中（1秒前）").bold
+        and not flight_exact("400 kt").bold
+        and not flight_exact("JA123A").bold)
+    -- 区切り線は1pxの中灰（空港タブの表と統一）。
+    local flight_rule = false
+    for _, r in ipairs(flight_bb.rect_list) do
+        if r.h == 1 and r.w == 620 and r.color == 8 then
+            flight_rule = true
+        end
+    end
+    check("flight 1px rules", flight_rule)
+    -- 免責注記は小さく、アクション行より上にある。
+    local disclaimer = flight_text("コールサインからの推定")
+    local requery = flight_exact("経路を再照会")
+    local telemetry = flight_exact("テレメトリ更新")
+    check("flight disclaimer small above actions",
+        disclaimer ~= nil and disclaimer.size == 14
+        and requery ~= nil and disclaimer.y < requery.y - 40)
+    -- アクション行：左に経路を再照会、右にテレメトリ更新。
+    -- レーダーへ戻るボタンは無い（下部タブと重複するため）。
+    check("flight action row",
+        requery ~= nil and telemetry ~= nil
+        and requery.x < telemetry.x
+        and requery.y == telemetry.y
+        and flight_exact("レーダーへ戻る") == nil)
+    -- 位置は既定で小数第3位。行タップでフル桁と切り替わる。
+    check("flight position 3 decimals",
+        flight_exact("34.300, 135.400") ~= nil)
+    local pos_label = flight_exact("位置")
+    frame:onTap({ pos = { x = 100, y = pos_label.y + 5 } })
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("flight position full on tap",
+        flight_exact("34.300000, 135.400000") ~= nil)
+    frame:onTap({ pos = { x = 100, y = pos_label.y + 5 } })
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("flight position back to 3 decimals",
+        flight_exact("34.300, 135.400") ~= nil)
+    -- テレメトリ更新でその場で航空機を取得し直す。
+    local fetch_before = _G.adsbfi_requests or 0
+    frame:onTap({ pos = { x = 1252, y = 948 } })
+    run_scheduled(20)
+    check("flight telemetry update fetches",
+        (_G.adsbfi_requests or 0) > fetch_before
+        and frame.fetch_state == "ok",
+        _G.adsbfi_requests)
     -- 鮮度は「受信中（N秒前）」のみ。
     check("flight freshness simple",
         flight_text("受信中（1秒前）") ~= nil
@@ -746,7 +836,8 @@ do
     frame.screen_id = "flight"
 end
 
--- 推定経路の長い空港名は2行に折り返し、切り詰めない。
+-- 推定経路は短い都市名で1行に収める。辞書に無い空港の
+-- 長い名称は折り返して全文を出し、省略記号で切らない。
 do
     frame.screen_id = "flight"
     frame.route_state = {
@@ -754,32 +845,36 @@ do
         route = {
             airline = "Test Air",
             origin = {
-                iata = "HND",
-                name = "Tokyo International Airport Haneda "
-                    .. "Terminal One Domestic",
-                municipality = "Ota City Tokyo Metropolis",
+                iata = "PVG",
+                name = "Shanghai Pudong International Airport",
+                municipality = "Shanghai",
             },
             destination = {
-                iata = "KIX", name = "Kansai",
-                municipality = "Izumisano",
+                iata = "XYZ",
+                name = string.rep(
+                    "Some Extremely Long Airport Name ", 6),
+                municipality = "Nowhere",
             },
         },
     }
     drawn_texts = {}
     frame:paintTo(make_bb(), 0, 0)
-    local route_lines, route_ellipsis = 0, 0
+    local short_seen, route_lines, route_ellipsis =
+        false, 0, 0
     for _, d in ipairs(drawn_texts) do
-        if d.text:find("出発：HND", 1, true)
-                or d.text:find("Ota City", 1, true)
-                or d.text:find("Terminal One", 1, true) then
+        if d.text == "出発：PVG 上海浦東" then
+            short_seen = true
+        end
+        if d.text:find("到着：XYZ", 1, true)
+                or d.text:find("Long Airport Name", 1, true) then
             route_lines = route_lines + 1
         end
-        if d.text:find("…", 1, true)
-                and d.text:find("HND", 1, true) then
+        if d.text:find("…", 1, true) then
             route_ellipsis = route_ellipsis + 1
         end
     end
-    check("route wraps to two lines",
+    check("route short name single line", short_seen)
+    check("route long name wraps without ellipsis",
         route_lines >= 2 and route_ellipsis == 0,
         route_lines)
 end
@@ -2051,6 +2146,29 @@ do
         check("dark airport delay badge inverted",
             dark_badge_text and dark_badge_rect)
     end
+    -- 便詳細もダークモードで反転する（地は黒、ラベルは薄い灰
+    -- #CCC=204、値は白）。
+    frame.screen_id = "flight"
+    drawn_texts = {}
+    local dark_flight_bb = make_bb()
+    frame:paintTo(dark_flight_bb, 0, 0)
+    local dark_label, dark_value, dark_stats = false, false, false
+    for _, d in ipairs(drawn_texts) do
+        if d.text == "位置" and d.fgcolor == 204 then
+            dark_label = true
+        end
+        if d.text:find("便詳細：", 1, true)
+                and d.fgcolor == 15 then
+            dark_value = true
+        end
+        if d.text:find("最高", 1, true)
+                and d.fgcolor == 204 then
+            dark_stats = true
+        end
+    end
+    check("dark flight inverted",
+        dark_flight_bb.rect_list[1].color == 0
+        and dark_label and dark_value and dark_stats)
     frame.screen_id = "settings"
     drawn_texts = {}
     local dark_settings_bb = make_bb()
