@@ -1,13 +1,14 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――Phase 1 MVP（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――Phase 2（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
 キャッシュする。航空機データはadsb.fiから取得する
 （個人・非商用利用のみ。施設での公開展示には使わない）。
 
-Phase 1の範囲：プロファイル、地図更新、レーダー、設定。機体詳細画面、
-路線照会、空港オーバーレイ、自己更新はない。
+Phase 2の範囲：プロファイル、地図更新、レーダー、便詳細
+（高度履歴スパークラインとadsbdb推定経路）、設定。
+空港オーバーレイ、自己更新はない。
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -37,9 +38,11 @@ local Projection = require("adsbradar_projection")
 local MVT = require("adsbradar_mvt")
 local TileCache = require("adsbradar_tilecache")
 local Background = require("adsbradar_background")
+local History = require("adsbradar_history")
+local Route = require("adsbradar_route")
 
 local Screen = Device.screen
-local VERSION = "0.1.1"
+local VERSION = "0.2.0"
 
 local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
@@ -60,6 +63,10 @@ end
 
 local RANGES = Projection.RANGES_KM
 local BATTERY_STOP_PERCENT = 15
+-- 一時通知が自動で消えるまでの秒数と、消えない警告文。
+local NOTICE_SECONDS = 5
+local CORRUPT_NOTICE = "profiles.json が壊れているため、組み込み"
+    .. "プリセットで起動した。ファイルは上書きしていない。"
 
 local DEFAULTS = {
     range_km = nil, -- nil：開くときにプロファイルの既定値を使う
@@ -229,6 +236,31 @@ local function draw_fit(bb, text, x, y, max_w, size, bold, color)
         x, y, size, bold, color)
 end
 
+-- 白い縁取り付きで文字を描く。背景地図の上に不透明な白地を
+-- 敷かず、字形の周囲だけを白く抜くため、地図の線が文字の
+-- 隙間から見える（2026-12-19実機確認）。白文字のウィジェットは
+-- 1行につき1個作って斜め4方向へずらして描き、最後に本色を
+-- 重ねる。strong時は上下左右も加えた8方向で縁を太くする。
+local function draw_text_halo(bb, text, x, y, size, bold, color,
+        strong)
+    local face = Font:getFace(bold and "tfont" or "cfont", size)
+    local w = TextWidget:new{
+        text = text, face = face, fgcolor = WHITE,
+    }
+    local offsets = { {-1, -1}, {1, -1}, {-1, 1}, {1, 1} }
+    if strong then
+        offsets[#offsets + 1] = {0, -1}
+        offsets[#offsets + 1] = {0, 1}
+        offsets[#offsets + 1] = {-1, 0}
+        offsets[#offsets + 1] = {1, 0}
+    end
+    for _, o in ipairs(offsets) do
+        w:paintTo(bb, x + o[1], y + o[2])
+    end
+    if w.free then w:free() end
+    return draw_text(bb, text, x, y, size, bold, color)
+end
+
 local function in_rect(x, y, rect)
     return rect and x >= rect.x and x < rect.x + rect.w
         and y >= rect.y and y < rect.y + rect.h
@@ -377,10 +409,15 @@ function Frame:init()
     self.closed = false
     self.timers = {}
     self.buttons = {}
-    self.screen_id = "radar" -- radar／selector／profiles／settings／info
+    self.screen_id = "radar" -- radar／flight／selector／profiles／settings／info
     self.generation = 0
     self.aircraft = {}
     self.selected_hex = nil
+    self.history = History.new()
+    self.detail_ac = nil -- 便詳細の最終既知スナップショット
+    self.detail_seen_at = nil -- その機体を最後に見た取得時刻
+    self.route_cache = {} -- callsign -> {at=, route=}（メモリ内のみ）
+    self.route_state = nil -- {callsign=, status=, route=}
     self.fetched_at = nil
     self.fetch_state = "idle" -- idle／fetching／ok／failed／offline／battery_stop
     self.fetch_error = nil
@@ -390,6 +427,8 @@ function Frame:init()
     self.bg_state = "none" -- none／ready／missing／generating
     self.map_update = nil
     self.notice = nil
+    self.notice_seq = 0
+    self.notice_task = nil
     self:_load_profiles()
     local profile = self:_current_profile()
     self.range_km = profile.default_range_km
@@ -404,8 +443,7 @@ function Frame:init()
     })
     self:_sync_keep_awake()
     if self.profiles_corrupt then
-        self.notice = "profiles.json が壊れているため、組み込み"
-            .. "プリセットで起動した。ファイルは上書きしていない。"
+        self:_set_notice(CORRUPT_NOTICE, true)
     end
     self:_schedule(0.3, function()
         self:_ensure_background()
@@ -470,7 +508,7 @@ function Frame:_save_profiles()
             .. ".corrupt-" .. os.time()
         os.rename(self:_profiles_path(), backup)
         self.profiles_corrupt = false
-        self.notice = "壊れた profiles.json を退避した: " .. backup
+        self:_set_notice("壊れた profiles.json を退避した: " .. backup)
     end
     write_file_atomic(self:_profiles_path(),
         Profiles.encode_state(self.profile_state))
@@ -588,13 +626,40 @@ function Frame:_cancel_timers()
         UIManager:unschedule(task)
     end
     self.timers = {}
+    self.notice_task = nil
+end
+
+-- 通知文の設定。一時的な通知（地図更新の完了、削除の完了など）は
+-- 5秒で自動的に消える。レーダー画面に残り続けないためである
+-- （2026-12-19実機確認）。persistent=trueの警告
+-- （profiles.json破損）は消さない。一時通知が警告を上書きした
+-- 場合は、期限切れのときに警告へ戻す。タイマーは_schedule経由
+-- なので閉じるときに_cancel_timersで止まる。
+function Frame:_set_notice(text, persistent)
+    self.notice = text
+    self.notice_seq = self.notice_seq + 1
+    if self.notice_task then
+        UIManager:unschedule(self.notice_task)
+        self.timers[self.notice_task] = nil
+        self.notice_task = nil
+    end
+    if persistent or not text then return end
+    local seq = self.notice_seq
+    self.notice_task = self:_schedule(NOTICE_SECONDS, function()
+        self.notice_task = nil
+        if self.notice_seq ~= seq then return end
+        self.notice = self.profiles_corrupt
+            and CORRUPT_NOTICE or nil
+        UIManager:setDirty(self, "ui")
+    end)
 end
 
 -- 5秒ティック：経過表示、電源モードの再評価、取得。
 function Frame:_schedule_tick()
     self:_schedule(5, function()
         self:_sync_keep_awake()
-        if self.screen_id == "radar" then
+        if self.screen_id == "radar"
+                or self.screen_id == "flight" then
             UIManager:setDirty(self, "ui")
         end
         self:_schedule_tick()
@@ -1052,7 +1117,7 @@ function Frame:_map_update_step()
                 mu.downloaded_bytes / 1048576)
         end
         self.map_update = nil
-        self.notice = summary
+        self:_set_notice(summary)
         if mu.updated > 0 then
             self:_invalidate_backgrounds()
             self:_ensure_background()
@@ -1125,9 +1190,9 @@ function Frame:_verify_tile_cache()
             end
         end
     end
-    self.notice = string.format(
+    self:_set_notice(string.format(
         "キャッシュ検証: 正常 %d件、破損 %d件（削除済み）。",
-        ok_count, bad_count)
+        ok_count, bad_count))
     UIManager:setDirty(self, "full")
 end
 
@@ -1210,11 +1275,24 @@ function Frame:_fetch_blocking(gen)
             profile.lat, profile.lon, ac.lat, ac.lon)
     end
     self.fetched_at = os.time()
+    -- 受信履歴へ蓄積する（便詳細のスパークライン用、仕様書6.2）。
+    for _, ac in ipairs(self.aircraft) do
+        self.history:append(ac.hex, {
+            t = self.fetched_at, alt_ft = ac.alt_ft,
+            gs_kt = ac.gs_kt, lat = ac.lat, lon = ac.lon,
+        })
+        if ac.hex == self.selected_hex then
+            self.detail_ac = ac
+            self.detail_seen_at = self.fetched_at
+        end
+    end
+    self.history:prune(self.fetched_at, self.selected_hex)
     self.fetch_state = "ok"
     self.fetch_error = nil
     self.failures = 0
     self.paint_count = self.paint_count + 1
-    if self.screen_id == "radar" then
+    if self.screen_id == "radar"
+            or self.screen_id == "flight" then
         -- 通常は部分更新とし、残像除去のため取得30回ごとに
         -- 全面更新する（仕様書第7章）。
         UIManager:setDirty(self,
@@ -1254,6 +1332,8 @@ function Frame:paintTo(bb, x, y)
             self:_paint_settings(bb, L)
         elseif self.screen_id == "info" then
             self:_paint_info(bb, L)
+        elseif self.screen_id == "flight" then
+            self:_paint_flight(bb, L)
         else
             self:_paint_radar(bb, L)
         end
@@ -1345,6 +1425,7 @@ function Frame:_paint_bottom_bar(bb, L)
     bb:paintRect(0, y, L.w, 3, BLACK)
     local tabs = {
         { id = "radar", label = "レーダー" },
+        { id = "flight", label = "便詳細" },
         { id = "settings", label = "設定" },
         { id = "close", label = "閉じる" },
     }
@@ -1368,6 +1449,10 @@ end
 function Frame:_on_tab(id)
     if id == "close" then
         self:close()
+        return
+    end
+    if id == "flight" then
+        self:_open_flight()
         return
     end
     self.screen_id = id
@@ -1585,7 +1670,9 @@ function Frame:_paint_aircraft(bb, L)
     end
     self.radar_items = items
     local label_size = math.floor(15 * L.scale)
-    local line_h = text_dimen("0", label_size, false).h
+    -- 行間は詰める。ラベルは数字と英大文字が主で下方向への
+    -- はみ出しが小さいため、文字サイズの約1.05倍で足りる。
+    local line_h = math.floor(label_size * 1.05)
     local chosen, rects = Adsb.select_labels(items,
         self.settings:get("max_labels") or 20,
         self.selected_hex, self.settings:get("units"),
@@ -1601,13 +1688,16 @@ function Frame:_paint_aircraft(bb, L)
         self:_paint_aircraft_symbol(bb, L, item)
         if chosen[i] then
             local rect = rects[i]
-            -- 白地のみ。下線や枠は付けない（2026-12-19実機確認）。
-            bb:paintRect(rect.x, rect.y, rect.w, rect.h, WHITE)
+            -- 白地は敷かない。白い縁取りだけを付け、背景地図が
+            -- 文字の隙間から見えるようにする（2026-12-19実機確認）。
+            -- 選択中は縁取りを太くして強調する。
+            local selected = item.ac.hex == self.selected_hex
             for j, line in ipairs(rect.lines) do
-                draw_text(bb, line, rect.x + 4,
+                draw_text_halo(bb, line, rect.x + 4,
                     rect.y + 2 + (j - 1) * line_h,
                     label_size, false,
-                    item.ac.freshness == "stale" and GRAY or BLACK)
+                    item.ac.freshness == "stale" and GRAY or BLACK,
+                    selected)
             end
         end
     end
@@ -1678,7 +1768,7 @@ function Frame:_paint_radar_panel(bb, L)
     self:_draw_button(bb, L, fetch_rect, "今すぐ取得", false,
         function() self:_fetch_now() end)
     y = y + btn_h + math.floor(28 * scale)
-    -- 選択中航空機の概要（Phase 1：詳細画面なし）。
+    -- 選択中航空機の概要（タップで便詳細画面へ遷移する）。
     draw_text(bb, "選択中", x, y, math.floor(18 * scale),
         true, DARK_GRAY)
     y = y + math.floor(34 * scale)
@@ -1719,12 +1809,13 @@ function Frame:_paint_radar_panel(bb, L)
             end
         end
     else
-        draw_text(bb, "機体をタップで選択", x, y, line_size,
+        draw_text(bb, "機体をタップで便詳細", x, y, line_size,
             false, DARK_GRAY)
         y = y + math.floor(30 * scale)
     end
     -- 出典表示、常時表示（仕様書4.1／5.1）。パネル幅では
     -- 切り詰められるため、左下の広い場所へ小さく出す。
+    -- draw_textは背景色を指定しないため不透明な地は描かれない。
     local attr_size = math.floor(13 * scale)
     local attr_y = L.content_h - math.floor(52 * scale)
     draw_text(bb, "地図: 国土地理院 最適化ベクトルタイル（加工）",
@@ -1754,6 +1845,286 @@ function Frame:_set_range(range_km)
     self:_ensure_background()
     UIManager:setDirty(self, "full")
     self:_schedule(0.3, function() self:_fetch_now() end)
+end
+
+--------------------------------------------------------------------------
+-- 便詳細画面（Phase 2、仕様書6.2）
+--------------------------------------------------------------------------
+
+-- 便詳細を開く。推定経路の照会はこのときだけ行う。
+function Frame:_open_flight()
+    self.screen_id = "flight"
+    UIManager:setDirty(self, "full")
+    local ac = self.detail_ac
+    if ac and Route.usable_callsign(ac.callsign) then
+        self:_fetch_route(ac.callsign, false)
+    else
+        self.route_state = { status = "none" }
+    end
+end
+
+-- adsbdbへの照会。セッション内キャッシュ（10分）を使い、
+-- 繰り返し照会しない。結果はディスクへ保存しない。
+function Frame:_fetch_route(callsign, force)
+    local cs = Route.usable_callsign(callsign)
+    if not cs then
+        self.route_state = { status = "none" }
+        return
+    end
+    local cached = self.route_cache[cs]
+    if not force and cached
+            and os.time() - cached.at < 600 then
+        self.route_state = {
+            callsign = cs, status = "done", route = cached.route,
+        }
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    if not network_connected() then
+        self.route_state = { callsign = cs, status = "offline" }
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    self.route_state = { callsign = cs, status = "fetching" }
+    UIManager:setDirty(self, "ui")
+    -- 同期リクエストの前に、照会中状態を描画させる。
+    self:_schedule(0.5, function()
+        local route = nil
+        local body, code = https_get(Route.build_url(cs), nil, 10)
+        if body and code == 200 then
+            local ok_json, json = pcall(require, "json")
+            if ok_json and json and json.decode then
+                local ok, decoded = pcall(json.decode, body)
+                if ok then
+                    route = Route.parse(decoded)
+                end
+            end
+        end
+        self.route_cache[cs] = { at = os.time(), route = route }
+        -- 照会中に別の機体へ移っていたら表示は上書きしない。
+        if self.route_state
+                and self.route_state.callsign == cs then
+            self.route_state = {
+                callsign = cs, status = "done", route = route,
+            }
+            if self.screen_id == "flight" then
+                UIManager:setDirty(self, "ui")
+            end
+        end
+    end)
+end
+
+function Frame:_paint_flight(bb, L)
+    local scale = L.scale
+    local ac = self.detail_ac
+    if not ac then
+        local y = self:_header(bb, L, "便詳細")
+        draw_text(bb,
+            "機体が選択されていない。レーダーで機体をタップすること。",
+            L.margin, y + math.floor(24 * scale),
+            math.floor(20 * scale), false, DARK_GRAY)
+        return
+    end
+    -- 現在の取得結果に居るかどうかで信号消失を判定する。
+    local present = false
+    for _, other in ipairs(self.aircraft) do
+        if other.hex == ac.hex then
+            present = true
+            ac = other
+            break
+        end
+    end
+    local name = ac.callsign or ac.registration or ac.hex
+    local title = "便詳細：" .. name
+    if not present then
+        title = title .. "（信号消失）"
+    end
+    local y = self:_header(bb, L, title)
+    y = self:_paint_notice(bb, L, y)
+    local profile = self:_current_profile()
+    local dist, bearing = Projection.distance_bearing(
+        profile.lat, profile.lon, ac.lat, ac.lon)
+    local units = self.settings:get("units")
+    local function alt_text()
+        if ac.ground then return "地上" end
+        if not ac.alt_ft then return "不明" end
+        if units == "metric" then
+            return string.format("%d m",
+                math.floor(ac.alt_ft * 0.3048 + 0.5))
+        end
+        return string.format("%d ft（FL%d）",
+            math.floor(ac.alt_ft + 0.5),
+            math.floor(ac.alt_ft / 100 + 0.5))
+    end
+    local function speed_text()
+        if not ac.gs_kt then return "不明" end
+        if units == "metric" then
+            return string.format("%d km/h",
+                math.floor(ac.gs_kt * 1.852 + 0.5))
+        end
+        return string.format("%d kt",
+            math.floor(ac.gs_kt + 0.5))
+    end
+    local age = self.detail_seen_at
+        and (os.time() - self.detail_seen_at) or nil
+    local freshness
+    if present then
+        freshness = string.format("受信中（位置情報 %s秒前）",
+            ac.seen_pos_s
+                and tostring(math.floor(ac.seen_pos_s)) or "不明")
+    else
+        freshness = string.format(
+            "信号消失：最終受信 %s秒前（最終既知の値を表示）",
+            age and tostring(age) or "不明")
+    end
+    local rows = {
+        { "コールサイン", ac.callsign or "不明" },
+        { "ICAOアドレス", ac.hex },
+        { "登録番号", ac.registration or "不明" },
+        { "機種", ac.type_code or "不明" },
+        { "高度", alt_text() },
+        { "地上速度", speed_text() },
+        { "針路", ac.track_deg and string.format("%d°",
+            math.floor(ac.track_deg + 0.5)) or "不明" },
+        { "昇降率", ac.baro_rate_fpm and string.format(
+            "%+d ft/min", math.floor(ac.baro_rate_fpm)) or "不明" },
+        { "スコーク", ac.squawk or "不明" },
+        { "中心からの距離", string.format("%.1f km", dist) },
+        { "中心からの方位", string.format("%d°",
+            math.floor(bearing + 0.5)) },
+        { "位置", string.format("%.5f, %.5f", ac.lat, ac.lon) },
+        { "データ鮮度", freshness },
+    }
+    -- 左列：項目と値を下線区切りで並べる。文字は線から離す。
+    local left_w = math.floor(640 * scale)
+    local label_w = math.floor(220 * scale)
+    local row_h = math.floor(54 * scale)
+    local row_size = math.floor(19 * scale)
+    local ry = y
+    for _, row in ipairs(rows) do
+        draw_text(bb, row[1], L.margin,
+            ry + math.floor(6 * scale), row_size, true, DARK_GRAY)
+        draw_fit(bb, row[2], L.margin + label_w,
+            ry + math.floor(6 * scale), left_w - label_w,
+            row_size, false, BLACK)
+        local line_y = ry + row_h - math.floor(8 * scale)
+        bb:paintRect(L.margin, line_y, left_w, 2, LIGHT_GRAY)
+        ry = ry + row_h
+    end
+    -- 右列：高度履歴スパークラインと推定経路。
+    local rx = L.margin + left_w + math.floor(48 * scale)
+    local rw = L.w - rx - L.margin
+    local spark_y = y
+    draw_text(bb, "高度履歴", rx, spark_y,
+        math.floor(20 * scale), true, BLACK)
+    spark_y = spark_y + math.floor(40 * scale)
+    local spark_h = math.floor(250 * scale)
+    bb:paintRect(rx, spark_y, rw, 2, BLACK)
+    bb:paintRect(rx, spark_y + spark_h - 2, rw, 2, BLACK)
+    bb:paintRect(rx, spark_y, 2, spark_h, BLACK)
+    bb:paintRect(rx + rw - 2, spark_y, 2, spark_h, BLACK)
+    local points = self.history:points(ac.hex)
+    local gap_s = self:_interval() * 2
+    local spark = History.sparkline(points,
+        rw - math.floor(16 * scale),
+        spark_h - math.floor(16 * scale), gap_s)
+    if #spark.segments == 0 then
+        draw_text_centered(bb, "履歴なし（受信を続けると蓄積される）",
+            rx + math.floor(rw / 2),
+            spark_y + math.floor(spark_h / 2 - 14 * scale),
+            math.floor(17 * scale), false, DARK_GRAY)
+    else
+        local ox = rx + math.floor(8 * scale)
+        local oy = spark_y + math.floor(8 * scale)
+        for _, segment in ipairs(spark.segments) do
+            if #segment == 1 then
+                bb:paintRect(ox + segment[1].x - 3,
+                    oy + segment[1].y - 3, 7, 7, BLACK)
+            end
+            for i = 2, #segment do
+                draw_line(bb,
+                    ox + segment[i - 1].x, oy + segment[i - 1].y,
+                    ox + segment[i].x, oy + segment[i].y,
+                    3, BLACK)
+            end
+        end
+        local function axis_alt(ft)
+            if units == "metric" then
+                return string.format("%d m",
+                    math.floor(ft * 0.3048 + 0.5))
+            end
+            return string.format("%d ft", math.floor(ft + 0.5))
+        end
+        draw_text(bb, "最高 " .. axis_alt(spark.max_alt),
+            rx + math.floor(10 * scale),
+            spark_y + math.floor(8 * scale),
+            math.floor(15 * scale), false, DARK_GRAY)
+        draw_text(bb, "最低 " .. axis_alt(spark.min_alt),
+            rx + math.floor(10 * scale),
+            spark_y + spark_h - math.floor(36 * scale),
+            math.floor(15 * scale), false, DARK_GRAY)
+        local span_min = math.max(1,
+            math.floor((spark.t1 - spark.t0) / 60 + 0.5))
+        draw_text(bb, string.format(
+            "過去約%d分（欠測区間は線を引かない）", span_min),
+            rx, spark_y + spark_h + math.floor(10 * scale),
+            math.floor(15 * scale), false, DARK_GRAY)
+    end
+    -- 推定経路（adsbdb）。推定である旨を明示する。
+    local route_y = spark_y + spark_h + math.floor(64 * scale)
+    draw_text(bb, "推定経路（adsbdb）", rx, route_y,
+        math.floor(20 * scale), true, BLACK)
+    route_y = route_y + math.floor(42 * scale)
+    local state = self.route_state
+    local route_size = math.floor(18 * scale)
+    local function route_line(text, bold)
+        draw_fit(bb, text, rx, route_y, rw, route_size,
+            bold or false, BLACK)
+        route_y = route_y + math.floor(36 * scale)
+    end
+    if not Route.usable_callsign(ac.callsign) then
+        route_line("コールサインがないため照会できない。")
+    elseif not state or state.status == "fetching" then
+        route_line("照会中…")
+    elseif state.status == "offline" then
+        route_line("オフラインのため照会できない。")
+    elseif state.route then
+        if state.route.airline then
+            route_line(state.route.airline)
+        end
+        route_line("出発：" .. Route.airport_text(
+            state.route.origin))
+        route_line("到着：" .. Route.airport_text(
+            state.route.destination))
+    else
+        route_line("経路情報なし。")
+    end
+    route_y = route_y + math.floor(6 * scale)
+    draw_fit(bb,
+        "コールサインからの推定であり、実際の飛行と",
+        rx, route_y, rw, math.floor(15 * scale), false, DARK_GRAY)
+    route_y = route_y + math.floor(28 * scale)
+    draw_fit(bb, "異なる場合がある。",
+        rx, route_y, rw, math.floor(15 * scale), false, DARK_GRAY)
+    route_y = route_y + math.floor(44 * scale)
+    if Route.usable_callsign(ac.callsign) then
+        self:_draw_button(bb, L, {
+            x = rx, y = route_y,
+            w = math.floor(260 * scale),
+            h = math.floor(60 * scale),
+        }, "経路を再照会", false, function()
+            self:_fetch_route(ac.callsign, true)
+        end)
+    end
+    -- レーダーへ戻るボタン（下部タブでも戻れる）。
+    self:_draw_button(bb, L, {
+        x = L.margin,
+        y = L.content_h - math.floor(84 * scale),
+        w = math.floor(300 * scale),
+        h = math.floor(64 * scale),
+    }, "レーダーへ戻る", false, function()
+        self:_on_tab("radar")
+    end)
 end
 
 --------------------------------------------------------------------------
@@ -1908,7 +2279,7 @@ function Frame:_duplicate_profile(p)
     self.profile_state.user_profiles[
         #self.profile_state.user_profiles + 1] = copy
     self:_save_profiles()
-    self.notice = "複製した: " .. copy.name
+    self:_set_notice("複製した: " .. copy.name)
     UIManager:setDirty(self, "full")
 end
 
@@ -1936,7 +2307,7 @@ function Frame:_confirm_delete_profile(p)
             end
             self:_save_profiles()
             self:_invalidate_backgrounds()
-            self.notice = "削除した: " .. p.name
+            self:_set_notice("削除した: " .. p.name)
             UIManager:setDirty(self, "full")
         end,
         cancel_callback = function() UIManager:close(dialog) end,
@@ -2019,7 +2390,7 @@ function Frame:_save_edited_profile(existing, draft)
                 p.default_range_km = valid.default_range_km
             end
         end
-        self.notice = "更新した: " .. valid.name
+        self:_set_notice("更新した: " .. valid.name)
         -- 中心が移動した可能性がある：背景は中心をキーとするため、
         -- 古いものは単に一致しなくなるが、いずれにせよ削除する。
         self:_invalidate_backgrounds()
@@ -2036,7 +2407,7 @@ function Frame:_save_edited_profile(existing, draft)
         valid.kind = "user"
         self.profile_state.user_profiles[
             #self.profile_state.user_profiles + 1] = valid
-        self.notice = "作成した: " .. valid.name
+        self:_set_notice("作成した: " .. valid.name)
     end
     self:_save_profiles()
     UIManager:setDirty(self, "full")
@@ -2184,7 +2555,7 @@ function Frame:_settings_rows()
             ok_callback = function()
                 UIManager:close(dialog)
                 self:_invalidate_backgrounds()
-                self.notice = "背景キャッシュを削除した。"
+                self:_set_notice("背景キャッシュを削除した。")
                 UIManager:setDirty(self, "full")
             end,
             cancel_callback = function()
@@ -2206,7 +2577,7 @@ function Frame:_settings_rows()
                 os.execute("rm -f '" .. dir:gsub("'", "'\\''")
                     .. "'/*.adst")
                 self:_invalidate_backgrounds()
-                self.notice = "タイルキャッシュを削除した。"
+                self:_set_notice("タイルキャッシュを削除した。")
                 UIManager:setDirty(self, "full")
             end,
             cancel_callback = function()
@@ -2299,7 +2670,7 @@ function Frame:_paint_info(bb, L)
     local scale = L.scale
     local lines = {
         "ADS-B Radar v" .. VERSION
-            .. "（adsbradar.koplugin、Phase 1）",
+            .. "（adsbradar.koplugin、Phase 2）",
         "ライセンス: MIT License",
         "Copyright (c) 2026 Tatsuki Yonezawa",
         "",
@@ -2307,6 +2678,9 @@ function Frame:_paint_info(bb, L)
         "航空機: adsb.fi Open Data（個人・非商用利用のみ）",
         "　出典表示と取得間隔の制限を守ること。",
         "　商用利用や施設での公開展示には使わないこと。",
+        "推定経路: adsbdb.com（コールサインからの推定。",
+        "　実際の飛行と異なる場合がある。便詳細を開いた",
+        "　ときにだけ照会し、路線データは保存・再配布しない）",
         "",
         "表示は遅延・欠測を含む。航空管制・航法・安全判断には",
         "使わないこと。",
@@ -2362,7 +2736,9 @@ function Frame:onTap(ges)
         end
         if best then
             self.selected_hex = best.ac.hex
-            UIManager:setDirty(self, "ui")
+            self.detail_ac = best.ac
+            self.detail_seen_at = self.fetched_at or os.time()
+            self:_open_flight()
             return true
         end
     end

@@ -11,6 +11,8 @@ local Adsb = require("adsbradar_adsb")
 local MVT = require("adsbradar_mvt")
 local TileCache = require("adsbradar_tilecache")
 local Background = require("adsbradar_background")
+local History = require("adsbradar_history")
+local Route = require("adsbradar_route")
 
 local passed, failed = 0, 0
 local failures = {}
@@ -433,6 +435,108 @@ do
         check("mvt cache roundtrip", back ~= nil
             and #back == #features)
     end
+end
+
+
+--------------------------------------------------------------------------
+-- 受信履歴（Phase 2）
+--------------------------------------------------------------------------
+
+do
+    local h = History.new({ max_points = 3, max_age_s = 100,
+        vanish_s = 50, max_aircraft = 2 })
+    check("history append", h:append("aaa",
+        { t = 1000, alt_ft = 10000, gs_kt = 300 }))
+    check("history append dup rejected", not h:append("aaa",
+        { t = 1000, alt_ft = 10100 }))
+    h:append("aaa", { t = 1020, alt_ft = 11000 })
+    h:append("aaa", { t = 1040, alt_ft = 12000 })
+    h:append("aaa", { t = 1060, alt_ft = 13000 })
+    check("history max points", #h:points("aaa") == 3,
+        #h:points("aaa"))
+    check("history oldest dropped",
+        h:points("aaa")[1].t == 1020)
+    -- 最大保持時間で古い標本が落ちる。
+    h:append("aaa", { t = 1200, alt_ft = 14000 })
+    check("history max age", #h:points("aaa") == 1
+        and h:points("aaa")[1].t == 1200)
+    -- 消失した機体は除去され、選択中は残る。
+    h:append("bbb", { t = 1200, alt_ft = 5000 })
+    h:prune(1300, "bbb")
+    check("history prune vanished", #h:points("aaa") == 0)
+    check("history prune keeps selected",
+        #h:points("bbb") >= 1)
+    -- 追跡上限では最も古い機体が落ちる。
+    local h2 = History.new({ max_aircraft = 2 })
+    h2:append("a", { t = 1, alt_ft = 1 })
+    h2:append("b", { t = 2, alt_ft = 1 })
+    h2:append("c", { t = 3, alt_ft = 1 })
+    check("history aircraft cap", h2.count_aircraft == 2
+        and #h2:points("a") == 0 and #h2:points("c") == 1)
+    -- スパークライン：欠測で線が分かれ、補間しない。
+    local pts = {
+        { t = 0, alt_ft = 10000 }, { t = 20, alt_ft = 11000 },
+        { t = 200, alt_ft = 9000 }, { t = 220, alt_ft = 9500 },
+    }
+    local spark = History.sparkline(pts, 101, 51, 40)
+    check("sparkline gap splits", #spark.segments == 2,
+        #spark.segments)
+    check("sparkline minmax", spark.min_alt == 9000
+        and spark.max_alt == 11000)
+    check("sparkline scaling",
+        spark.segments[1][1].x == 0
+        and spark.segments[2][2].x == 100
+        and spark.segments[1][2].y == 0
+        and spark.segments[2][1].y == 50)
+    local empty = History.sparkline(
+        { { t = 0 }, { t = 20 } }, 100, 50, 40)
+    check("sparkline no altitude", #empty.segments == 0)
+    local flat = History.sparkline(
+        { { t = 0, alt_ft = 5000 }, { t = 20, alt_ft = 5000 } },
+        100, 51, 40)
+    check("sparkline flat centered",
+        flat.segments[1][1].y == 25, flat.segments[1][1].y)
+end
+
+--------------------------------------------------------------------------
+-- adsbdb推定経路の解析（Phase 2）
+--------------------------------------------------------------------------
+
+do
+    check("route url", Route.build_url("ANA123")
+        == "https://api.adsbdb.com/v0/callsign/ANA123")
+    check("route url trims", Route.build_url(" JAL456 ")
+        == "https://api.adsbdb.com/v0/callsign/JAL456")
+    check("route url rejects blank", Route.build_url("  ") == nil
+        and Route.build_url(nil) == nil)
+    local decoded = Profiles.json_decode(
+        '{"response":{"flightroute":{'
+        .. '"callsign":"ANA123",'
+        .. '"airline":{"name":"All Nippon Airways"},'
+        .. '"origin":{"iata_code":"HND","icao_code":"RJTT",'
+        .. '"name":"Tokyo Haneda","municipality":"Tokyo"},'
+        .. '"destination":{"iata_code":"KIX",'
+        .. '"icao_code":"RJBB","name":"Kansai",'
+        .. '"municipality":"Izumisano"}}}}')
+    local route = Route.parse(decoded)
+    check("route parse", route ~= nil
+        and route.origin.icao == "RJTT"
+        and route.destination.iata == "KIX"
+        and route.airline == "All Nippon Airways")
+    check("route airport text",
+        Route.airport_text(route.origin)
+            == "RJTT / HND Tokyo Haneda（Tokyo）",
+        Route.airport_text(route.origin))
+    local unknown = Profiles.json_decode(
+        '{"response":"unknown callsign"}')
+    check("route unknown callsign", Route.parse(unknown) == nil)
+    check("route garbage", Route.parse(nil) == nil
+        and Route.parse({}) == nil
+        and Route.parse({ response = {} }) == nil)
+    -- スコークの正規化。
+    local ac = Adsb.normalize({ hex = "abc", lat = 34, lon = 135,
+        squawk = "1200" })
+    check("squawk normalized", ac.squawk == "1200")
 end
 
 print(string.format("passed %d, failed %d", passed, failed))

@@ -66,6 +66,7 @@ function Adsb.normalize(raw)
             or tonumber(raw.mag_heading),
         baro_rate_fpm = tonumber(raw.baro_rate)
             or tonumber(raw.geom_rate),
+        squawk = trim(raw.squawk),
         seen_pos_s = tonumber(raw.seen_pos),
         seen_s = tonumber(raw.seen),
     }
