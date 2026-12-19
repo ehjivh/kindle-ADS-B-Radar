@@ -1,0 +1,5633 @@
+{
+ "center": [
+  34.144528,
+  135.406139
+ ],
+ "ranges": {
+  "10": [
+   [
+    11,
+    1793,
+    816
+   ],
+   [
+    11,
+    1793,
+    817
+   ],
+   [
+    11,
+    1794,
+    816
+   ],
+   [
+    11,
+    1794,
+    817
+   ]
+  ],
+  "30": [
+   [
+    10,
+    896,
+    407
+   ],
+   [
+    10,
+    896,
+    408
+   ],
+   [
+    10,
+    896,
+    409
+   ],
+   [
+    10,
+    897,
+    407
+   ],
+   [
+    10,
+    897,
+    408
+   ],
+   [
+    10,
+    897,
+    409
+   ],
+   [
+    10,
+    898,
+    407
+   ],
+   [
+    10,
+    898,
+    408
+   ],
+   [
+    10,
+    898,
+    409
+   ]
+  ],
+  "50": [
+   [
+    10,
+    895,
+    407
+   ],
+   [
+    10,
+    895,
+    408
+   ],
+   [
+    10,
+    895,
+    409
+   ],
+   [
+    10,
+    895,
+    410
+   ],
+   [
+    10,
+    896,
+    407
+   ],
+   [
+    10,
+    896,
+    408
+   ],
+   [
+    10,
+    896,
+    409
+   ],
+   [
+    10,
+    896,
+    410
+   ],
+   [
+    10,
+    897,
+    407
+   ],
+   [
+    10,
+    897,
+    408
+   ],
+   [
+    10,
+    897,
+    409
+   ],
+   [
+    10,
+    897,
+    410
+   ],
+   [
+    10,
+    898,
+    407
+   ],
+   [
+    10,
+    898,
+    408
+   ],
+   [
+    10,
+    898,
+    409
+   ],
+   [
+    10,
+    898,
+    410
+   ]
+  ],
+  "100": [
+   [
+    9,
+    447,
+    202
+   ],
+   [
+    9,
+    447,
+    203
+   ],
+   [
+    9,
+    447,
+    204
+   ],
+   [
+    9,
+    447,
+    205
+   ],
+   [
+    9,
+    448,
+    202
+   ],
+   [
+    9,
+    448,
+    203
+   ],
+   [
+    9,
+    448,
+    204
+   ],
+   [
+    9,
+    448,
+    205
+   ],
+   [
+    9,
+    449,
+    202
+   ],
+   [
+    9,
+    449,
+    203
+   ],
+   [
+    9,
+    449,
+    204
+   ],
+   [
+    9,
+    449,
+    205
+   ],
+   [
+    9,
+    450,
+    202
+   ],
+   [
+    9,
+    450,
+    203
+   ],
+   [
+    9,
+    450,
+    204
+   ],
+   [
+    9,
+    450,
+    205
+   ]
+  ],
+  "200": [
+   [
+    8,
+    222,
+    100
+   ],
+   [
+    8,
+    222,
+    101
+   ],
+   [
+    8,
+    222,
+    102
+   ],
+   [
+    8,
+    222,
+    103
+   ],
+   [
+    8,
+    223,
+    100
+   ],
+   [
+    8,
+    223,
+    101
+   ],
+   [
+    8,
+    223,
+    102
+   ],
+   [
+    8,
+    223,
+    103
+   ],
+   [
+    8,
+    224,
+    100
+   ],
+   [
+    8,
+    224,
+    101
+   ],
+   [
+    8,
+    224,
+    102
+   ],
+   [
+    8,
+    224,
+    103
+   ],
+   [
+    8,
+    225,
+    100
+   ],
+   [
+    8,
+    225,
+    101
+   ],
+   [
+    8,
+    225,
+    102
+   ],
+   [
+    8,
+    225,
+    103
+   ]
+  ]
+ },
+ "tiles": {
+  "8/222/100": {
+   "status": 200,
+   "wire_bytes": 12364,
+   "body_bytes": 12364,
+   "elapsed_s": 0.682,
+   "parse_ms_python": 3.4,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"5b6a8716140b4d1c6ee94ad05b0d2b40\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "12364"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 11,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 34,
+     "geom_points": 42,
+     "extent": 4096,
+     "types": {
+      "2": 5,
+      "1": 29
+     },
+     "vt_code": {
+      "3221": 14,
+      "352": 6,
+      "6368": 2,
+      "345": 2,
+      "321": 2,
+      "343": 2,
+      "351": 1,
+      "6376": 1,
+      "346": 1,
+      "1401": 1,
+      "1402": 1,
+      "2904": 1
+     }
+    },
+    "RailCL": {
+     "features": 6,
+     "geom_points": 33,
+     "extent": 4096,
+     "types": {
+      "2": 6
+     },
+     "vt_code": {
+      "8201": 6
+     }
+    },
+    "RdCL": {
+     "features": 78,
+     "geom_points": 241,
+     "extent": 4096,
+     "types": {
+      "2": 78
+     },
+     "vt_code": {
+      "2701": 78
+     }
+    },
+    "WA": {
+     "features": 6,
+     "geom_points": 3606,
+     "extent": 4096,
+     "types": {
+      "3": 6
+     },
+     "vt_code": {
+      "5231": 2,
+      "5190": 1,
+      "5101": 1,
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 12,
+     "geom_points": 85,
+     "extent": 4096,
+     "types": {
+      "2": 12
+     },
+     "vt_code": {
+      "5902": 12
+     }
+    },
+    "WStrA": {
+     "features": 1,
+     "geom_points": 4,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5411": 1
+     }
+    }
+   }
+  },
+  "8/222/101": {
+   "status": 200,
+   "wire_bytes": 46234,
+   "body_bytes": 46234,
+   "elapsed_s": 0.834,
+   "parse_ms_python": 13.8,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"2d7a6f8477d25df21665fa801b03f9f0\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "46234"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 8,
+     "geom_points": 1080,
+     "extent": 4096,
+     "types": {
+      "2": 8
+     },
+     "vt_code": {
+      "1211": 8
+     }
+    },
+    "Anno": {
+     "features": 74,
+     "geom_points": 83,
+     "extent": 4096,
+     "types": {
+      "1": 66,
+      "2": 8
+     },
+     "vt_code": {
+      "2904": 22,
+      "1402": 21,
+      "3221": 8,
+      "352": 5,
+      "1401": 2,
+      "321": 2,
+      "343": 2,
+      "331": 2,
+      "140": 2,
+      "6368": 2,
+      "346": 1,
+      "6376": 1,
+      "345": 1,
+      "6367": 1,
+      "333": 1,
+      "6375": 1
+     }
+    },
+    "RailCL": {
+     "features": 92,
+     "geom_points": 669,
+     "extent": 4096,
+     "types": {
+      "2": 92
+     },
+     "vt_code": {
+      "8201": 92
+     }
+    },
+    "RdCL": {
+     "features": 1025,
+     "geom_points": 3511,
+     "extent": 4096,
+     "types": {
+      "2": 1025
+     },
+     "vt_code": {
+      "2701": 1017,
+      "2704": 8
+     }
+    },
+    "WA": {
+     "features": 7,
+     "geom_points": 3727,
+     "extent": 4096,
+     "types": {
+      "3": 7
+     },
+     "vt_code": {
+      "5231": 3,
+      "5102": 2,
+      "5101": 1,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 6,
+     "geom_points": 28,
+     "extent": 4096,
+     "types": {
+      "2": 6
+     },
+     "vt_code": {
+      "5902": 6
+     }
+    },
+    "WStrA": {
+     "features": 1,
+     "geom_points": 5,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5411": 1
+     }
+    }
+   }
+  },
+  "8/222/102": {
+   "status": 200,
+   "wire_bytes": 47612,
+   "body_bytes": 47612,
+   "elapsed_s": 0.902,
+   "parse_ms_python": 13.2,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"2d731bc2e6de0f93c9bb30dd52331c45\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "47612"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 7,
+     "geom_points": 432,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "1211": 7
+     }
+    },
+    "Anno": {
+     "features": 118,
+     "geom_points": 140,
+     "extent": 4096,
+     "types": {
+      "1": 103,
+      "2": 15
+     },
+     "vt_code": {
+      "3221": 30,
+      "352": 26,
+      "1402": 16,
+      "2904": 13,
+      "6368": 10,
+      "344": 6,
+      "343": 3,
+      "346": 2,
+      "345": 2,
+      "351": 2,
+      "1401": 2,
+      "332": 2,
+      "140": 2,
+      "6375": 1,
+      "333": 1
+     }
+    },
+    "RailCL": {
+     "features": 38,
+     "geom_points": 339,
+     "extent": 4096,
+     "types": {
+      "2": 38
+     },
+     "vt_code": {
+      "8201": 38
+     }
+    },
+    "RdCL": {
+     "features": 599,
+     "geom_points": 2408,
+     "extent": 4096,
+     "types": {
+      "2": 599
+     },
+     "vt_code": {
+      "2701": 595,
+      "2704": 4
+     }
+    },
+    "WA": {
+     "features": 5,
+     "geom_points": 10326,
+     "extent": 4096,
+     "types": {
+      "3": 5
+     },
+     "vt_code": {
+      "5101": 2,
+      "5102": 2,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 46,
+     "geom_points": 260,
+     "extent": 4096,
+     "types": {
+      "2": 46
+     },
+     "vt_code": {
+      "5902": 46
+     }
+    },
+    "WStrA": {
+     "features": 2,
+     "geom_points": 10,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5411": 2
+     }
+    }
+   }
+  },
+  "8/222/103": {
+   "status": 200,
+   "wire_bytes": 10615,
+   "body_bytes": 10615,
+   "elapsed_s": 0.642,
+   "parse_ms_python": 2.6,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"36160f9aa63458eb8b09d43eef838152\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "10615"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 86,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 26,
+     "geom_points": 31,
+     "extent": 4096,
+     "types": {
+      "2": 3,
+      "1": 23
+     },
+     "vt_code": {
+      "3221": 7,
+      "352": 5,
+      "343": 5,
+      "1402": 3,
+      "345": 2,
+      "2904": 2,
+      "6368": 1,
+      "361": 1
+     }
+    },
+    "RailCL": {
+     "features": 1,
+     "geom_points": 6,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "8201": 1
+     }
+    },
+    "RdCL": {
+     "features": 51,
+     "geom_points": 284,
+     "extent": 4096,
+     "types": {
+      "2": 51
+     },
+     "vt_code": {
+      "2701": 51
+     }
+    },
+    "WA": {
+     "features": 3,
+     "geom_points": 3452,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "5103": 1,
+      "5101": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 17,
+     "geom_points": 88,
+     "extent": 4096,
+     "types": {
+      "2": 17
+     },
+     "vt_code": {
+      "5902": 17
+     }
+    }
+   }
+  },
+  "8/223/100": {
+   "status": 200,
+   "wire_bytes": 11186,
+   "body_bytes": 11186,
+   "elapsed_s": 0.743,
+   "parse_ms_python": 3.2,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"cbba372b2f1934a5bdd648dba6437e41\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "11186"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 2,
+     "geom_points": 147,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "1211": 2
+     }
+    },
+    "Anno": {
+     "features": 27,
+     "geom_points": 27,
+     "extent": 4096,
+     "types": {
+      "1": 27
+     },
+     "vt_code": {
+      "3221": 15,
+      "2904": 4,
+      "321": 2,
+      "343": 2,
+      "6376": 1,
+      "6368": 1,
+      "1401": 1,
+      "1402": 1
+     }
+    },
+    "RailCL": {
+     "features": 7,
+     "geom_points": 100,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "8201": 7
+     }
+    },
+    "RdCL": {
+     "features": 201,
+     "geom_points": 591,
+     "extent": 4096,
+     "types": {
+      "2": 201
+     },
+     "vt_code": {
+      "2701": 200,
+      "2704": 1
+     }
+    },
+    "WA": {
+     "features": 5,
+     "geom_points": 2735,
+     "extent": 4096,
+     "types": {
+      "3": 5
+     },
+     "vt_code": {
+      "5101": 1,
+      "5242": 1,
+      "5231": 1,
+      "5103": 1,
+      "5233": 1
+     }
+    }
+   }
+  },
+  "8/223/101": {
+   "status": 200,
+   "wire_bytes": 53259,
+   "body_bytes": 53259,
+   "elapsed_s": 0.569,
+   "parse_ms_python": 15.3,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"06065d8816c4461d598adfa685208d0e\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "53259"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 8,
+     "geom_points": 824,
+     "extent": 4096,
+     "types": {
+      "2": 8
+     },
+     "vt_code": {
+      "1211": 8
+     }
+    },
+    "Anno": {
+     "features": 107,
+     "geom_points": 130,
+     "extent": 4096,
+     "types": {
+      "1": 96,
+      "2": 11
+     },
+     "vt_code": {
+      "1402": 33,
+      "2904": 20,
+      "3221": 16,
+      "352": 14,
+      "6368": 5,
+      "140": 3,
+      "351": 3,
+      "345": 3,
+      "332": 2,
+      "1401": 2,
+      "6367": 2,
+      "6376": 1,
+      "346": 1,
+      "343": 1,
+      "344": 1
+     }
+    },
+    "RailCL": {
+     "features": 78,
+     "geom_points": 607,
+     "extent": 4096,
+     "types": {
+      "2": 78
+     },
+     "vt_code": {
+      "8201": 78
+     }
+    },
+    "RdCL": {
+     "features": 1126,
+     "geom_points": 3537,
+     "extent": 4096,
+     "types": {
+      "2": 1126
+     },
+     "vt_code": {
+      "2701": 1122,
+      "2704": 4
+     }
+    },
+    "WA": {
+     "features": 4,
+     "geom_points": 5626,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5242": 2,
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 40,
+     "geom_points": 194,
+     "extent": 4096,
+     "types": {
+      "2": 40
+     },
+     "vt_code": {
+      "5902": 40
+     }
+    }
+   }
+  },
+  "8/223/102": {
+   "status": 200,
+   "wire_bytes": 30093,
+   "body_bytes": 30093,
+   "elapsed_s": 0.638,
+   "parse_ms_python": 8.6,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"eab4e7bf4b5f1e66495e6197f4b83d91\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "30093"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 7,
+     "geom_points": 572,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "1211": 7
+     }
+    },
+    "Anno": {
+     "features": 76,
+     "geom_points": 96,
+     "extent": 4096,
+     "types": {
+      "1": 67,
+      "2": 9
+     },
+     "vt_code": {
+      "1402": 20,
+      "3221": 20,
+      "2904": 13,
+      "352": 6,
+      "345": 4,
+      "6368": 3,
+      "140": 3,
+      "333": 2,
+      "6375": 2,
+      "343": 2,
+      "1401": 1
+     }
+    },
+    "RailCL": {
+     "features": 32,
+     "geom_points": 269,
+     "extent": 4096,
+     "types": {
+      "2": 32
+     },
+     "vt_code": {
+      "8201": 32
+     }
+    },
+    "RdCL": {
+     "features": 559,
+     "geom_points": 1985,
+     "extent": 4096,
+     "types": {
+      "2": 559
+     },
+     "vt_code": {
+      "2701": 552,
+      "2704": 7
+     }
+    },
+    "WA": {
+     "features": 4,
+     "geom_points": 3318,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5101": 2,
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 17,
+     "geom_points": 88,
+     "extent": 4096,
+     "types": {
+      "2": 17
+     },
+     "vt_code": {
+      "5902": 17
+     }
+    }
+   }
+  },
+  "8/223/103": {
+   "status": 200,
+   "wire_bytes": 459,
+   "body_bytes": 459,
+   "elapsed_s": 0.757,
+   "parse_ms_python": 0.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"87c8e5627f8fcec4597a25526cf3ef59\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "459"
+   },
+   "layers": {
+    "Anno": {
+     "features": 2,
+     "geom_points": 5,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "361": 2
+     }
+    },
+    "WA": {
+     "features": 2,
+     "geom_points": 10,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5103": 1,
+      "5101": 1
+     }
+    },
+    "WRltLine": {
+     "features": 4,
+     "geom_points": 24,
+     "extent": 4096,
+     "types": {
+      "2": 4
+     },
+     "vt_code": {
+      "5902": 4
+     }
+    }
+   }
+  },
+  "8/224/100": {
+   "status": 200,
+   "wire_bytes": 23763,
+   "body_bytes": 23763,
+   "elapsed_s": 0.765,
+   "parse_ms_python": 6.7,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"f2d4519fa187232061ed85c9b23a6d54\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "23763"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 6,
+     "geom_points": 565,
+     "extent": 4096,
+     "types": {
+      "2": 6
+     },
+     "vt_code": {
+      "1211": 6
+     }
+    },
+    "Anno": {
+     "features": 47,
+     "geom_points": 57,
+     "extent": 4096,
+     "types": {
+      "1": 42,
+      "2": 5
+     },
+     "vt_code": {
+      "3221": 13,
+      "1402": 10,
+      "343": 6,
+      "2904": 6,
+      "352": 2,
+      "6368": 2,
+      "345": 2,
+      "346": 1,
+      "6376": 1,
+      "1401": 1,
+      "140": 1,
+      "332": 1,
+      "333": 1
+     }
+    },
+    "RailCL": {
+     "features": 49,
+     "geom_points": 216,
+     "extent": 4096,
+     "types": {
+      "2": 49
+     },
+     "vt_code": {
+      "8201": 49
+     }
+    },
+    "RdCL": {
+     "features": 395,
+     "geom_points": 1328,
+     "extent": 4096,
+     "types": {
+      "2": 395
+     },
+     "vt_code": {
+      "2701": 392,
+      "2704": 3
+     }
+    },
+    "WA": {
+     "features": 10,
+     "geom_points": 3358,
+     "extent": 4096,
+     "types": {
+      "3": 10
+     },
+     "vt_code": {
+      "5231": 5,
+      "5242": 2,
+      "5103": 1,
+      "5102": 1,
+      "5101": 1
+     }
+    },
+    "WRltLine": {
+     "features": 3,
+     "geom_points": 47,
+     "extent": 4096,
+     "types": {
+      "2": 3
+     },
+     "vt_code": {
+      "5902": 3
+     }
+    }
+   }
+  },
+  "8/224/101": {
+   "status": 200,
+   "wire_bytes": 94243,
+   "body_bytes": 94243,
+   "elapsed_s": 0.757,
+   "parse_ms_python": 29.7,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"52785d502c20444b3672599460bbada8\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "94243"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 22,
+     "geom_points": 2190,
+     "extent": 4096,
+     "types": {
+      "2": 22
+     },
+     "vt_code": {
+      "1211": 22
+     }
+    },
+    "Anno": {
+     "features": 163,
+     "geom_points": 182,
+     "extent": 4096,
+     "types": {
+      "1": 153,
+      "2": 10
+     },
+     "vt_code": {
+      "1402": 83,
+      "2904": 47,
+      "1401": 5,
+      "140": 4,
+      "345": 3,
+      "3221": 3,
+      "6367": 3,
+      "332": 3,
+      "6368": 2,
+      "6375": 2,
+      "352": 2,
+      "331": 1,
+      "343": 1,
+      "6376": 1,
+      "321": 1,
+      "311": 1,
+      "333": 1
+     }
+    },
+    "RailCL": {
+     "features": 161,
+     "geom_points": 827,
+     "extent": 4096,
+     "types": {
+      "2": 161
+     },
+     "vt_code": {
+      "8201": 161
+     }
+    },
+    "RdCL": {
+     "features": 2656,
+     "geom_points": 7091,
+     "extent": 4096,
+     "types": {
+      "2": 2656
+     },
+     "vt_code": {
+      "2701": 2637,
+      "2704": 19
+     }
+    },
+    "WA": {
+     "features": 4,
+     "geom_points": 2632,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5103": 2,
+      "5242": 1,
+      "5231": 1
+     }
+    },
+    "WRltLine": {
+     "features": 25,
+     "geom_points": 108,
+     "extent": 4096,
+     "types": {
+      "2": 25
+     },
+     "vt_code": {
+      "5902": 25
+     }
+    },
+    "WStrA": {
+     "features": 4,
+     "geom_points": 19,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5411": 4
+     }
+    }
+   }
+  },
+  "8/224/102": {
+   "status": 200,
+   "wire_bytes": 31948,
+   "body_bytes": 31948,
+   "elapsed_s": 0.964,
+   "parse_ms_python": 9.8,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"61999580f64b5b5d845e018a2c353911\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "31948"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 13,
+     "geom_points": 766,
+     "extent": 4096,
+     "types": {
+      "2": 13
+     },
+     "vt_code": {
+      "1211": 13
+     }
+    },
+    "Anno": {
+     "features": 49,
+     "geom_points": 61,
+     "extent": 4096,
+     "types": {
+      "2": 6,
+      "1": 43
+     },
+     "vt_code": {
+      "1402": 10,
+      "3221": 10,
+      "2904": 8,
+      "343": 7,
+      "352": 3,
+      "6368": 2,
+      "140": 2,
+      "345": 1,
+      "1401": 1,
+      "6367": 1,
+      "6376": 1,
+      "346": 1,
+      "333": 1,
+      "344": 1
+     }
+    },
+    "RailCL": {
+     "features": 39,
+     "geom_points": 299,
+     "extent": 4096,
+     "types": {
+      "2": 39
+     },
+     "vt_code": {
+      "8201": 39
+     }
+    },
+    "RdCL": {
+     "features": 482,
+     "geom_points": 2109,
+     "extent": 4096,
+     "types": {
+      "2": 482
+     },
+     "vt_code": {
+      "2701": 477,
+      "2704": 5
+     }
+    },
+    "WA": {
+     "features": 2,
+     "geom_points": 4899,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 7,
+     "geom_points": 54,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "5902": 7
+     }
+    },
+    "WStrA": {
+     "features": 1,
+     "geom_points": 5,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5411": 1
+     }
+    }
+   }
+  },
+  "8/224/103": {
+   "status": 200,
+   "wire_bytes": 163,
+   "body_bytes": 163,
+   "elapsed_s": 0.623,
+   "parse_ms_python": 0.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"70f75a5c2e5b4542cb8592d9d02fc665\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:11 GMT",
+    "Cache-Control": null,
+    "Content-Length": "163"
+   },
+   "layers": {
+    "WA": {
+     "features": 2,
+     "geom_points": 10,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 7,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    }
+   }
+  },
+  "8/225/100": {
+   "status": 200,
+   "wire_bytes": 27722,
+   "body_bytes": 27722,
+   "elapsed_s": 0.497,
+   "parse_ms_python": 8.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"7e83d1cb1a3340115edeae4e45a0360e\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:12 GMT",
+    "Cache-Control": null,
+    "Content-Length": "27722"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 8,
+     "geom_points": 1320,
+     "extent": 4096,
+     "types": {
+      "2": 8
+     },
+     "vt_code": {
+      "1211": 8
+     }
+    },
+    "Anno": {
+     "features": 53,
+     "geom_points": 68,
+     "extent": 4096,
+     "types": {
+      "1": 45,
+      "2": 8
+     },
+     "vt_code": {
+      "1402": 19,
+      "2904": 13,
+      "314": 5,
+      "333": 4,
+      "332": 4,
+      "3221": 3,
+      "140": 3,
+      "1401": 1,
+      "331": 1
+     }
+    },
+    "RailCL": {
+     "features": 47,
+     "geom_points": 330,
+     "extent": 4096,
+     "types": {
+      "2": 47
+     },
+     "vt_code": {
+      "8201": 47
+     }
+    },
+    "RdCL": {
+     "features": 697,
+     "geom_points": 2612,
+     "extent": 4096,
+     "types": {
+      "2": 697
+     },
+     "vt_code": {
+      "2701": 685,
+      "2704": 12
+     }
+    },
+    "WA": {
+     "features": 4,
+     "geom_points": 192,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5231": 3,
+      "5102": 1
+     }
+    }
+   }
+  },
+  "8/225/101": {
+   "status": 200,
+   "wire_bytes": 81623,
+   "body_bytes": 81623,
+   "elapsed_s": 0.787,
+   "parse_ms_python": 25.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"9883b128c8480b4d14e7fc53578678ce\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:12 GMT",
+    "Cache-Control": null,
+    "Content-Length": "81623"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 18,
+     "geom_points": 1057,
+     "extent": 4096,
+     "types": {
+      "2": 18
+     },
+     "vt_code": {
+      "1211": 18
+     }
+    },
+    "Anno": {
+     "features": 130,
+     "geom_points": 151,
+     "extent": 4096,
+     "types": {
+      "1": 119,
+      "2": 11
+     },
+     "vt_code": {
+      "1402": 60,
+      "2904": 33,
+      "3221": 9,
+      "352": 5,
+      "1401": 3,
+      "346": 3,
+      "6368": 3,
+      "345": 3,
+      "333": 2,
+      "6367": 2,
+      "343": 2,
+      "6375": 1,
+      "331": 1,
+      "140": 1,
+      "321": 1,
+      "344": 1
+     }
+    },
+    "RailCL": {
+     "features": 80,
+     "geom_points": 515,
+     "extent": 4096,
+     "types": {
+      "2": 80
+     },
+     "vt_code": {
+      "8201": 80
+     }
+    },
+    "RdCL": {
+     "features": 2257,
+     "geom_points": 5897,
+     "extent": 4096,
+     "types": {
+      "2": 2257
+     },
+     "vt_code": {
+      "2701": 2244,
+      "2704": 13
+     }
+    },
+    "WA": {
+     "features": 5,
+     "geom_points": 4434,
+     "extent": 4096,
+     "types": {
+      "3": 5
+     },
+     "vt_code": {
+      "5231": 2,
+      "5102": 1,
+      "5101": 1,
+      "5190": 1
+     }
+    },
+    "WRltLine": {
+     "features": 7,
+     "geom_points": 71,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "5902": 7
+     }
+    },
+    "WStrA": {
+     "features": 8,
+     "geom_points": 46,
+     "extent": 4096,
+     "types": {
+      "3": 8
+     },
+     "vt_code": {
+      "5411": 8
+     }
+    }
+   }
+  },
+  "8/225/102": {
+   "status": 200,
+   "wire_bytes": 6976,
+   "body_bytes": 6976,
+   "elapsed_s": 0.679,
+   "parse_ms_python": 2.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"7a807a9a08c9a28ff623f4832d9f12fd\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:12 GMT",
+    "Cache-Control": null,
+    "Content-Length": "6976"
+   },
+   "layers": {
+    "Anno": {
+     "features": 7,
+     "geom_points": 9,
+     "extent": 4096,
+     "types": {
+      "1": 6,
+      "2": 1
+     },
+     "vt_code": {
+      "3221": 3,
+      "2904": 1,
+      "1402": 1,
+      "344": 1,
+      "343": 1
+     }
+    },
+    "RailCL": {
+     "features": 3,
+     "geom_points": 13,
+     "extent": 4096,
+     "types": {
+      "2": 3
+     },
+     "vt_code": {
+      "8201": 3
+     }
+    },
+    "RdCL": {
+     "features": 27,
+     "geom_points": 115,
+     "extent": 4096,
+     "types": {
+      "2": 27
+     },
+     "vt_code": {
+      "2701": 27
+     }
+    },
+    "WA": {
+     "features": 3,
+     "geom_points": 1840,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "5102": 1,
+      "5101": 1,
+      "5190": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 16,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    }
+   }
+  },
+  "8/225/103": {
+   "status": 200,
+   "wire_bytes": 88,
+   "body_bytes": 88,
+   "elapsed_s": 0.732,
+   "parse_ms_python": 0.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"1cb22c5e400b2cdfd53db652e1609b9d\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:05:12 GMT",
+    "Cache-Control": null,
+    "Content-Length": "88"
+   },
+   "layers": {
+    "WA": {
+     "features": 2,
+     "geom_points": 12,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5102": 1,
+      "5190": 1
+     }
+    }
+   }
+  },
+  "9/447/202": {
+   "status": 200,
+   "wire_bytes": 44094,
+   "body_bytes": 44094,
+   "elapsed_s": 0.561,
+   "parse_ms_python": 11.5,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"f7869698ccb3803687745ce83895aaa8\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:22 GMT",
+    "Cache-Control": null,
+    "Content-Length": "44094"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 4,
+     "geom_points": 585,
+     "extent": 4096,
+     "types": {
+      "2": 4
+     },
+     "vt_code": {
+      "1211": 4
+     }
+    },
+    "Anno": {
+     "features": 54,
+     "geom_points": 58,
+     "extent": 4096,
+     "types": {
+      "1": 52,
+      "2": 2
+     },
+     "vt_code": {
+      "2901": 13,
+      "7102": 8,
+      "1403": 7,
+      "2904": 6,
+      "1402": 6,
+      "315": 5,
+      "7201": 4,
+      "316": 2,
+      "411": 1,
+      "6351": 1,
+      "140": 1
+     }
+    },
+    "Cntr": {
+     "features": 227,
+     "geom_points": 10212,
+     "extent": 4096,
+     "types": {
+      "2": 227
+     },
+     "vt_code": {
+      "7351": 227
+     }
+    },
+    "RailCL": {
+     "features": 25,
+     "geom_points": 395,
+     "extent": 4096,
+     "types": {
+      "2": 25
+     },
+     "vt_code": {
+      "8201": 25
+     }
+    },
+    "RdCL": {
+     "features": 417,
+     "geom_points": 2665,
+     "extent": 4096,
+     "types": {
+      "2": 417
+     },
+     "vt_code": {
+      "2701": 407,
+      "2704": 10
+     }
+    }
+   }
+  },
+  "9/447/203": {
+   "status": 200,
+   "wire_bytes": 41728,
+   "body_bytes": 41728,
+   "elapsed_s": 1.113,
+   "parse_ms_python": 11.5,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"6b3c252a9d8ad8f54f0c1a84bfb370ba\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:22 GMT",
+    "Cache-Control": null,
+    "Content-Length": "41728"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 2,
+     "geom_points": 98,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "1211": 2
+     }
+    },
+    "Anno": {
+     "features": 55,
+     "geom_points": 76,
+     "extent": 4096,
+     "types": {
+      "1": 49,
+      "2": 6
+     },
+     "vt_code": {
+      "1402": 11,
+      "3221": 10,
+      "2904": 6,
+      "1403": 5,
+      "7102": 5,
+      "352": 4,
+      "2901": 4,
+      "345": 2,
+      "411": 2,
+      "351": 1,
+      "316": 1,
+      "344": 1,
+      "6367": 1,
+      "6368": 1,
+      "7201": 1
+     }
+    },
+    "Cntr": {
+     "features": 200,
+     "geom_points": 5049,
+     "extent": 4096,
+     "types": {
+      "2": 200
+     },
+     "vt_code": {
+      "7351": 200
+     }
+    },
+    "RailCL": {
+     "features": 41,
+     "geom_points": 379,
+     "extent": 4096,
+     "types": {
+      "2": 41
+     },
+     "vt_code": {
+      "8201": 41
+     }
+    },
+    "RdCL": {
+     "features": 533,
+     "geom_points": 2015,
+     "extent": 4096,
+     "types": {
+      "2": 533
+     },
+     "vt_code": {
+      "2701": 529,
+      "2704": 4
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 3350,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 16,
+     "geom_points": 97,
+     "extent": 4096,
+     "types": {
+      "2": 16
+     },
+     "vt_code": {
+      "5902": 16
+     }
+    }
+   }
+  },
+  "9/447/204": {
+   "status": 200,
+   "wire_bytes": 36067,
+   "body_bytes": 36067,
+   "elapsed_s": 0.79,
+   "parse_ms_python": 9.8,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"4800ea634803913be8010be9a8cd8085\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:22 GMT",
+    "Cache-Control": null,
+    "Content-Length": "36067"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 97,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 74,
+     "geom_points": 82,
+     "extent": 4096,
+     "types": {
+      "2": 4,
+      "1": 70
+     },
+     "vt_code": {
+      "3221": 14,
+      "1403": 12,
+      "7102": 9,
+      "2901": 8,
+      "1402": 7,
+      "2904": 5,
+      "345": 3,
+      "352": 3,
+      "6351": 3,
+      "7201": 2,
+      "6368": 2,
+      "316": 2,
+      "411": 1,
+      "315": 1,
+      "1401": 1,
+      "343": 1
+     }
+    },
+    "Cntr": {
+     "features": 156,
+     "geom_points": 5695,
+     "extent": 4096,
+     "types": {
+      "2": 156
+     },
+     "vt_code": {
+      "7351": 156
+     }
+    },
+    "RailCL": {
+     "features": 12,
+     "geom_points": 225,
+     "extent": 4096,
+     "types": {
+      "2": 12
+     },
+     "vt_code": {
+      "8201": 12
+     }
+    },
+    "RdCL": {
+     "features": 307,
+     "geom_points": 1499,
+     "extent": 4096,
+     "types": {
+      "2": 307
+     },
+     "vt_code": {
+      "2701": 303,
+      "2704": 4
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 3387,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 14,
+     "geom_points": 85,
+     "extent": 4096,
+     "types": {
+      "2": 14
+     },
+     "vt_code": {
+      "5902": 14
+     }
+    }
+   }
+  },
+  "9/447/205": {
+   "status": 200,
+   "wire_bytes": 7721,
+   "body_bytes": 7721,
+   "elapsed_s": 0.931,
+   "parse_ms_python": 1.9,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"4a49e0d2509df08ffa6c78d6db92d0c3\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:22 GMT",
+    "Cache-Control": null,
+    "Content-Length": "7721"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 2,
+     "geom_points": 21,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "1211": 2
+     }
+    },
+    "Anno": {
+     "features": 8,
+     "geom_points": 8,
+     "extent": 4096,
+     "types": {
+      "1": 8
+     },
+     "vt_code": {
+      "1403": 3,
+      "3221": 3,
+      "7102": 1,
+      "352": 1
+     }
+    },
+    "Cntr": {
+     "features": 22,
+     "geom_points": 1009,
+     "extent": 4096,
+     "types": {
+      "2": 22
+     },
+     "vt_code": {
+      "7351": 22
+     }
+    },
+    "RailCL": {
+     "features": 4,
+     "geom_points": 71,
+     "extent": 4096,
+     "types": {
+      "2": 4
+     },
+     "vt_code": {
+      "8201": 4
+     }
+    },
+    "RdCL": {
+     "features": 13,
+     "geom_points": 236,
+     "extent": 4096,
+     "types": {
+      "2": 13
+     },
+     "vt_code": {
+      "2701": 13
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 1695,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 15,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    }
+   }
+  },
+  "9/448/202": {
+   "status": 200,
+   "wire_bytes": 57739,
+   "body_bytes": 57739,
+   "elapsed_s": 0.872,
+   "parse_ms_python": 15.6,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"4bba8d0923f1a944be055280ce767d8e\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:23 GMT",
+    "Cache-Control": null,
+    "Content-Length": "57739"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 5,
+     "geom_points": 1153,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "1211": 5
+     }
+    },
+    "Anno": {
+     "features": 55,
+     "geom_points": 70,
+     "extent": 4096,
+     "types": {
+      "1": 51,
+      "2": 4
+     },
+     "vt_code": {
+      "2901": 14,
+      "1402": 10,
+      "2904": 9,
+      "7102": 7,
+      "1403": 6,
+      "316": 2,
+      "7201": 2,
+      "411": 2,
+      "140": 1,
+      "6351": 1,
+      "331": 1
+     }
+    },
+    "Cntr": {
+     "features": 350,
+     "geom_points": 11526,
+     "extent": 4096,
+     "types": {
+      "2": 350
+     },
+     "vt_code": {
+      "7351": 350
+     }
+    },
+    "RailCL": {
+     "features": 49,
+     "geom_points": 593,
+     "extent": 4096,
+     "types": {
+      "2": 49
+     },
+     "vt_code": {
+      "8201": 49
+     }
+    },
+    "RdCL": {
+     "features": 651,
+     "geom_points": 3459,
+     "extent": 4096,
+     "types": {
+      "2": 651
+     },
+     "vt_code": {
+      "2701": 628,
+      "2704": 23
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 87,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    }
+   }
+  },
+  "9/448/203": {
+   "status": 200,
+   "wire_bytes": 100102,
+   "body_bytes": 100102,
+   "elapsed_s": 1.63,
+   "parse_ms_python": 29.2,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"7a20693a785be3db7c34dbe050811f1b\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:23 GMT",
+    "Cache-Control": null,
+    "Content-Length": "100102"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 9,
+     "geom_points": 747,
+     "extent": 4096,
+     "types": {
+      "2": 9
+     },
+     "vt_code": {
+      "1211": 9
+     }
+    },
+    "Anno": {
+     "features": 130,
+     "geom_points": 153,
+     "extent": 4096,
+     "types": {
+      "1": 123,
+      "2": 7
+     },
+     "vt_code": {
+      "1402": 46,
+      "2904": 22,
+      "1403": 14,
+      "2901": 10,
+      "7102": 8,
+      "411": 4,
+      "316": 4,
+      "3221": 3,
+      "7201": 3,
+      "6367": 3,
+      "345": 2,
+      "1401": 2,
+      "6368": 2,
+      "6375": 2,
+      "343": 1,
+      "6376": 1,
+      "140": 1,
+      "332": 1,
+      "315": 1
+     }
+    },
+    "Cntr": {
+     "features": 118,
+     "geom_points": 4936,
+     "extent": 4096,
+     "types": {
+      "2": 118
+     },
+     "vt_code": {
+      "7351": 118
+     }
+    },
+    "RailCL": {
+     "features": 231,
+     "geom_points": 1721,
+     "extent": 4096,
+     "types": {
+      "2": 231
+     },
+     "vt_code": {
+      "8201": 231
+     }
+    },
+    "RdCL": {
+     "features": 2391,
+     "geom_points": 7544,
+     "extent": 4096,
+     "types": {
+      "2": 2391
+     },
+     "vt_code": {
+      "2701": 2358,
+      "2704": 33
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 2507,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 24,
+     "geom_points": 128,
+     "extent": 4096,
+     "types": {
+      "2": 24
+     },
+     "vt_code": {
+      "5902": 24
+     }
+    },
+    "WStrA": {
+     "features": 4,
+     "geom_points": 38,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5411": 4
+     }
+    }
+   }
+  },
+  "9/448/204": {
+   "status": 200,
+   "wire_bytes": 51924,
+   "body_bytes": 51924,
+   "elapsed_s": 1.115,
+   "parse_ms_python": 13.5,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"8da7f586bc324270d626ab0e2488b407\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:23 GMT",
+    "Cache-Control": null,
+    "Content-Length": "51924"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 5,
+     "geom_points": 530,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "1211": 5
+     }
+    },
+    "Anno": {
+     "features": 71,
+     "geom_points": 82,
+     "extent": 4096,
+     "types": {
+      "1": 66,
+      "2": 5
+     },
+     "vt_code": {
+      "1403": 15,
+      "7102": 11,
+      "2901": 11,
+      "1402": 7,
+      "2904": 4,
+      "315": 4,
+      "7201": 4,
+      "3221": 3,
+      "411": 2,
+      "352": 2,
+      "343": 2,
+      "1401": 1,
+      "6367": 1,
+      "6368": 1,
+      "140": 1,
+      "346": 1,
+      "333": 1
+     }
+    },
+    "Cntr": {
+     "features": 244,
+     "geom_points": 9117,
+     "extent": 4096,
+     "types": {
+      "2": 244
+     },
+     "vt_code": {
+      "7351": 244
+     }
+    },
+    "RailCL": {
+     "features": 55,
+     "geom_points": 501,
+     "extent": 4096,
+     "types": {
+      "2": 55
+     },
+     "vt_code": {
+      "8201": 55
+     }
+    },
+    "RdCL": {
+     "features": 471,
+     "geom_points": 3408,
+     "extent": 4096,
+     "types": {
+      "2": 471
+     },
+     "vt_code": {
+      "2701": 459,
+      "2704": 12
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 2809,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 12,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    },
+    "WStrA": {
+     "features": 4,
+     "geom_points": 18,
+     "extent": 4096,
+     "types": {
+      "3": 4
+     },
+     "vt_code": {
+      "5411": 4
+     }
+    }
+   }
+  },
+  "9/448/205": {
+   "status": 200,
+   "wire_bytes": 16237,
+   "body_bytes": 16237,
+   "elapsed_s": 1.106,
+   "parse_ms_python": 5.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"7d7dfdfd40d065e466642b0cad4c9b0d\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:23 GMT",
+    "Cache-Control": null,
+    "Content-Length": "16237"
+   },
+   "layers": {
+    "Anno": {
+     "features": 16,
+     "geom_points": 16,
+     "extent": 4096,
+     "types": {
+      "1": 16
+     },
+     "vt_code": {
+      "7102": 4,
+      "1403": 3,
+      "3221": 2,
+      "2901": 2,
+      "1402": 1,
+      "343": 1,
+      "6376": 1,
+      "2904": 1,
+      "7201": 1
+     }
+    },
+    "Cntr": {
+     "features": 73,
+     "geom_points": 2435,
+     "extent": 4096,
+     "types": {
+      "2": 73
+     },
+     "vt_code": {
+      "7351": 73
+     }
+    },
+    "RailCL": {
+     "features": 2,
+     "geom_points": 123,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "8201": 2
+     }
+    },
+    "RdCL": {
+     "features": 76,
+     "geom_points": 647,
+     "extent": 4096,
+     "types": {
+      "2": 76
+     },
+     "vt_code": {
+      "2701": 70,
+      "2704": 6
+     }
+    },
+    "WA": {
+     "features": 2,
+     "geom_points": 2922,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 4,
+     "geom_points": 41,
+     "extent": 4096,
+     "types": {
+      "2": 4
+     },
+     "vt_code": {
+      "5902": 4
+     }
+    }
+   }
+  },
+  "9/449/202": {
+   "status": 200,
+   "wire_bytes": 52711,
+   "body_bytes": 52711,
+   "elapsed_s": 0.813,
+   "parse_ms_python": 17.9,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"76d46ea485469cb48494bbe384bfcf8d\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:24 GMT",
+    "Cache-Control": null,
+    "Content-Length": "52711"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 9,
+     "geom_points": 890,
+     "extent": 4096,
+     "types": {
+      "2": 9
+     },
+     "vt_code": {
+      "1211": 9
+     }
+    },
+    "Anno": {
+     "features": 75,
+     "geom_points": 89,
+     "extent": 4096,
+     "types": {
+      "1": 71,
+      "2": 4
+     },
+     "vt_code": {
+      "1402": 16,
+      "7102": 12,
+      "2901": 9,
+      "2904": 8,
+      "1403": 7,
+      "315": 5,
+      "7201": 4,
+      "316": 3,
+      "6351": 3,
+      "1401": 2,
+      "411": 2,
+      "140": 1,
+      "352": 1,
+      "321": 1,
+      "332": 1
+     }
+    },
+    "Cntr": {
+     "features": 212,
+     "geom_points": 6511,
+     "extent": 4096,
+     "types": {
+      "2": 212
+     },
+     "vt_code": {
+      "7351": 212
+     }
+    },
+    "RailCL": {
+     "features": 98,
+     "geom_points": 750,
+     "extent": 4096,
+     "types": {
+      "2": 98
+     },
+     "vt_code": {
+      "8201": 98
+     }
+    },
+    "RdCL": {
+     "features": 802,
+     "geom_points": 3232,
+     "extent": 4096,
+     "types": {
+      "2": 802
+     },
+     "vt_code": {
+      "2701": 791,
+      "2704": 11
+     }
+    },
+    "WA": {
+     "features": 2,
+     "geom_points": 1573,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5242": 1,
+      "5231": 1
+     }
+    }
+   }
+  },
+  "9/449/203": {
+   "status": 200,
+   "wire_bytes": 58356,
+   "body_bytes": 58356,
+   "elapsed_s": 0.993,
+   "parse_ms_python": 18.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"1ceb42e91e40d00d37ec81c7fcc33c22\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:24 GMT",
+    "Cache-Control": null,
+    "Content-Length": "58356"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 11,
+     "geom_points": 1238,
+     "extent": 4096,
+     "types": {
+      "2": 11
+     },
+     "vt_code": {
+      "1211": 11
+     }
+    },
+    "Anno": {
+     "features": 101,
+     "geom_points": 105,
+     "extent": 4096,
+     "types": {
+      "1": 98,
+      "2": 3
+     },
+     "vt_code": {
+      "1403": 31,
+      "2901": 20,
+      "1402": 18,
+      "2904": 9,
+      "7102": 6,
+      "7201": 6,
+      "315": 3,
+      "411": 2,
+      "316": 2,
+      "1401": 1,
+      "311": 1,
+      "332": 1,
+      "140": 1
+     }
+    },
+    "Cntr": {
+     "features": 241,
+     "geom_points": 8565,
+     "extent": 4096,
+     "types": {
+      "2": 241
+     },
+     "vt_code": {
+      "7351": 241
+     }
+    },
+    "RailCL": {
+     "features": 94,
+     "geom_points": 899,
+     "extent": 4096,
+     "types": {
+      "2": 94
+     },
+     "vt_code": {
+      "8201": 94
+     }
+    },
+    "RdCL": {
+     "features": 821,
+     "geom_points": 4235,
+     "extent": 4096,
+     "types": {
+      "2": 821
+     },
+     "vt_code": {
+      "2701": 809,
+      "2704": 12
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 71,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5231": 1
+     }
+    }
+   }
+  },
+  "9/449/204": {
+   "status": 200,
+   "wire_bytes": 44401,
+   "body_bytes": 44401,
+   "elapsed_s": 0.888,
+   "parse_ms_python": 11.2,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"8f79f210511ac8f666579f10a4e9f3c1\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:24 GMT",
+    "Cache-Control": null,
+    "Content-Length": "44401"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 12,
+     "geom_points": 744,
+     "extent": 4096,
+     "types": {
+      "2": 12
+     },
+     "vt_code": {
+      "1211": 12
+     }
+    },
+    "Anno": {
+     "features": 48,
+     "geom_points": 58,
+     "extent": 4096,
+     "types": {
+      "1": 43,
+      "2": 5
+     },
+     "vt_code": {
+      "1403": 9,
+      "2901": 9,
+      "7102": 7,
+      "315": 6,
+      "7201": 3,
+      "1402": 3,
+      "343": 2,
+      "3221": 2,
+      "140": 1,
+      "346": 1,
+      "333": 1,
+      "2904": 1,
+      "411": 1,
+      "6368": 1,
+      "344": 1
+     }
+    },
+    "Cntr": {
+     "features": 170,
+     "geom_points": 9313,
+     "extent": 4096,
+     "types": {
+      "2": 170
+     },
+     "vt_code": {
+      "7351": 170
+     }
+    },
+    "RailCL": {
+     "features": 20,
+     "geom_points": 206,
+     "extent": 4096,
+     "types": {
+      "2": 20
+     },
+     "vt_code": {
+      "8201": 20
+     }
+    },
+    "RdCL": {
+     "features": 234,
+     "geom_points": 2598,
+     "extent": 4096,
+     "types": {
+      "2": 234
+     },
+     "vt_code": {
+      "2701": 215,
+      "2704": 19
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 3759,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5102": 1
+     }
+    }
+   }
+  },
+  "9/449/205": {
+   "status": 200,
+   "wire_bytes": 16747,
+   "body_bytes": 16747,
+   "elapsed_s": 0.777,
+   "parse_ms_python": 4.3,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"4a2dd75bfb6724cabb892a21482545a3\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:24 GMT",
+    "Cache-Control": null,
+    "Content-Length": "16747"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 18,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 18,
+     "geom_points": 18,
+     "extent": 4096,
+     "types": {
+      "1": 18
+     },
+     "vt_code": {
+      "1403": 5,
+      "7102": 3,
+      "3221": 3,
+      "343": 2,
+      "7201": 1,
+      "352": 1,
+      "316": 1,
+      "2904": 1,
+      "1402": 1
+     }
+    },
+    "Cntr": {
+     "features": 55,
+     "geom_points": 2191,
+     "extent": 4096,
+     "types": {
+      "2": 55
+     },
+     "vt_code": {
+      "7351": 55
+     }
+    },
+    "RailCL": {
+     "features": 1,
+     "geom_points": 141,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "8201": 1
+     }
+    },
+    "RdCL": {
+     "features": 36,
+     "geom_points": 356,
+     "extent": 4096,
+     "types": {
+      "2": 36
+     },
+     "vt_code": {
+      "2701": 35,
+      "2704": 1
+     }
+    },
+    "WA": {
+     "features": 2,
+     "geom_points": 3161,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "5103": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 5,
+     "geom_points": 21,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "5902": 5
+     }
+    }
+   }
+  },
+  "9/450/202": {
+   "status": 200,
+   "wire_bytes": 83295,
+   "body_bytes": 83295,
+   "elapsed_s": 0.724,
+   "parse_ms_python": 24.8,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"9c93d9390bcab4b3ac872779f74d7a94\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:25 GMT",
+    "Cache-Control": null,
+    "Content-Length": "83295"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 8,
+     "geom_points": 729,
+     "extent": 4096,
+     "types": {
+      "2": 8
+     },
+     "vt_code": {
+      "1211": 8
+     }
+    },
+    "Anno": {
+     "features": 121,
+     "geom_points": 135,
+     "extent": 4096,
+     "types": {
+      "1": 117,
+      "2": 4
+     },
+     "vt_code": {
+      "1402": 40,
+      "1403": 26,
+      "2904": 18,
+      "2901": 14,
+      "7102": 6,
+      "315": 3,
+      "6351": 3,
+      "1401": 2,
+      "333": 2,
+      "7201": 2,
+      "411": 2,
+      "6367": 2,
+      "3221": 1
+     }
+    },
+    "Cntr": {
+     "features": 141,
+     "geom_points": 4633,
+     "extent": 4096,
+     "types": {
+      "2": 141
+     },
+     "vt_code": {
+      "7351": 141
+     }
+    },
+    "RailCL": {
+     "features": 176,
+     "geom_points": 1461,
+     "extent": 4096,
+     "types": {
+      "2": 176
+     },
+     "vt_code": {
+      "8201": 176
+     }
+    },
+    "RdCL": {
+     "features": 2011,
+     "geom_points": 6085,
+     "extent": 4096,
+     "types": {
+      "2": 2011
+     },
+     "vt_code": {
+      "2701": 2001,
+      "2704": 10
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 998,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 20,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    },
+    "WStrA": {
+     "features": 8,
+     "geom_points": 71,
+     "extent": 4096,
+     "types": {
+      "3": 8
+     },
+     "vt_code": {
+      "5411": 8
+     }
+    }
+   }
+  },
+  "9/450/203": {
+   "status": 200,
+   "wire_bytes": 43942,
+   "body_bytes": 43942,
+   "elapsed_s": 0.811,
+   "parse_ms_python": 12.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"c1e9f3e6a15cf8b6699bcfc93066baa2\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:25 GMT",
+    "Cache-Control": null,
+    "Content-Length": "43942"
+   },
+   "layers": {
+    "Anno": {
+     "features": 64,
+     "geom_points": 80,
+     "extent": 4096,
+     "types": {
+      "1": 57,
+      "2": 7
+     },
+     "vt_code": {
+      "1402": 10,
+      "1403": 10,
+      "2901": 7,
+      "3221": 6,
+      "352": 5,
+      "2904": 4,
+      "7102": 4,
+      "345": 3,
+      "411": 2,
+      "6368": 2,
+      "316": 2,
+      "7201": 2,
+      "346": 2,
+      "343": 2,
+      "1401": 1,
+      "6351": 1,
+      "6375": 1
+     }
+    },
+    "Cntr": {
+     "features": 172,
+     "geom_points": 5091,
+     "extent": 4096,
+     "types": {
+      "2": 172
+     },
+     "vt_code": {
+      "7351": 172
+     }
+    },
+    "RailCL": {
+     "features": 61,
+     "geom_points": 611,
+     "extent": 4096,
+     "types": {
+      "2": 61
+     },
+     "vt_code": {
+      "8201": 61
+     }
+    },
+    "RdCL": {
+     "features": 432,
+     "geom_points": 1876,
+     "extent": 4096,
+     "types": {
+      "2": 432
+     },
+     "vt_code": {
+      "2701": 429,
+      "2704": 3
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 5636,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 5,
+     "geom_points": 72,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "5902": 5
+     }
+    },
+    "WStrA": {
+     "features": 3,
+     "geom_points": 13,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "5411": 3
+     }
+    }
+   }
+  },
+  "9/450/204": {
+   "status": 200,
+   "wire_bytes": 15194,
+   "body_bytes": 15194,
+   "elapsed_s": 1.071,
+   "parse_ms_python": 4.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"218929161e0f75cbcdfc6786f45aeaa0\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:25 GMT",
+    "Cache-Control": null,
+    "Content-Length": "15194"
+   },
+   "layers": {
+    "Anno": {
+     "features": 6,
+     "geom_points": 8,
+     "extent": 4096,
+     "types": {
+      "1": 5,
+      "2": 1
+     },
+     "vt_code": {
+      "3221": 3,
+      "344": 1,
+      "2901": 1,
+      "343": 1
+     }
+    },
+    "Cntr": {
+     "features": 33,
+     "geom_points": 941,
+     "extent": 4096,
+     "types": {
+      "2": 33
+     },
+     "vt_code": {
+      "7351": 33
+     }
+    },
+    "RailCL": {
+     "features": 4,
+     "geom_points": 20,
+     "extent": 4096,
+     "types": {
+      "2": 4
+     },
+     "vt_code": {
+      "8201": 4
+     }
+    },
+    "RdCL": {
+     "features": 22,
+     "geom_points": 227,
+     "extent": 4096,
+     "types": {
+      "2": 22
+     },
+     "vt_code": {
+      "2701": 21,
+      "2704": 1
+     }
+    },
+    "WA": {
+     "features": 1,
+     "geom_points": 4471,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 1,
+     "geom_points": 11,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "5902": 1
+     }
+    }
+   }
+  },
+  "9/450/205": {
+   "status": 200,
+   "wire_bytes": 109,
+   "body_bytes": 109,
+   "elapsed_s": 1.118,
+   "parse_ms_python": 0.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"2012de9aa0d6e3207d636e243b5c2f56\"",
+    "Last-Modified": "Sat, 01 Mar 2025 10:06:25 GMT",
+    "Cache-Control": null,
+    "Content-Length": "109"
+   },
+   "layers": {
+    "WA": {
+     "features": 1,
+     "geom_points": 5,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 1,
+     "geom_points": 4,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "5902": 1
+     }
+    }
+   }
+  },
+  "10/895/407": {
+   "status": 200,
+   "wire_bytes": 45263,
+   "body_bytes": 45263,
+   "elapsed_s": 1.157,
+   "parse_ms_python": 11.7,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"e558eef2d7a46f57e78870a4226e5b8e\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:03 GMT",
+    "Cache-Control": null,
+    "Content-Length": "45263"
+   },
+   "layers": {
+    "Anno": {
+     "features": 16,
+     "geom_points": 25,
+     "extent": 4096,
+     "types": {
+      "1": 14,
+      "2": 2
+     },
+     "vt_code": {
+      "2941": 5,
+      "7102": 2,
+      "1402": 2,
+      "352": 1,
+      "411": 1,
+      "7201": 1,
+      "2901": 1,
+      "2945": 1,
+      "345": 1,
+      "2904": 1
+     }
+    },
+    "Cntr": {
+     "features": 42,
+     "geom_points": 1610,
+     "extent": 4096,
+     "types": {
+      "2": 42
+     },
+     "vt_code": {
+      "7351": 42
+     }
+    },
+    "RdCL": {
+     "features": 272,
+     "geom_points": 2316,
+     "extent": 4096,
+     "types": {
+      "2": 272
+     },
+     "vt_code": {
+      "2701": 272
+     }
+    },
+    "RvrCL": {
+     "features": 61,
+     "geom_points": 157,
+     "extent": 4096,
+     "types": {
+      "2": 61
+     },
+     "vt_code": {
+      "5301": 60,
+      "5322": 1
+     }
+    },
+    "TpgphArea": {
+     "features": 1,
+     "geom_points": 10,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "7403": 1
+     }
+    },
+    "WA": {
+     "features": 124,
+     "geom_points": 11849,
+     "extent": 4096,
+     "types": {
+      "3": 124
+     },
+     "vt_code": {
+      "5201": 110,
+      "5203": 10,
+      "5202": 3,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 12,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    }
+   }
+  },
+  "10/895/408": {
+   "status": 200,
+   "wire_bytes": 23299,
+   "body_bytes": 23299,
+   "elapsed_s": 0.647,
+   "parse_ms_python": 6.6,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"ff70b1f5b62d7c1797ba52ce11ecad1b\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:03 GMT",
+    "Cache-Control": null,
+    "Content-Length": "23299"
+   },
+   "layers": {
+    "Anno": {
+     "features": 18,
+     "geom_points": 23,
+     "extent": 4096,
+     "types": {
+      "1": 16,
+      "2": 2
+     },
+     "vt_code": {
+      "3221": 7,
+      "2941": 2,
+      "345": 2,
+      "7102": 2,
+      "2904": 1,
+      "1402": 1,
+      "2901": 1,
+      "316": 1,
+      "352": 1
+     }
+    },
+    "Cntr": {
+     "features": 42,
+     "geom_points": 1318,
+     "extent": 4096,
+     "types": {
+      "2": 42
+     },
+     "vt_code": {
+      "7351": 42
+     }
+    },
+    "RdCL": {
+     "features": 78,
+     "geom_points": 878,
+     "extent": 4096,
+     "types": {
+      "2": 78
+     },
+     "vt_code": {
+      "2701": 78
+     }
+    },
+    "RvrCL": {
+     "features": 7,
+     "geom_points": 18,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "5301": 7
+     }
+    },
+    "WA": {
+     "features": 73,
+     "geom_points": 6239,
+     "extent": 4096,
+     "types": {
+      "3": 73
+     },
+     "vt_code": {
+      "5201": 71,
+      "5103": 1,
+      "5202": 1
+     }
+    },
+    "WRltLine": {
+     "features": 5,
+     "geom_points": 41,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "5902": 5
+     }
+    }
+   }
+  },
+  "10/895/409": {
+   "status": 200,
+   "wire_bytes": 14996,
+   "body_bytes": 14996,
+   "elapsed_s": 0.858,
+   "parse_ms_python": 3.9,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"d0e079cbf5a040622b59fdd3ab57f015\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:03 GMT",
+    "Cache-Control": null,
+    "Content-Length": "14996"
+   },
+   "layers": {
+    "Anno": {
+     "features": 10,
+     "geom_points": 11,
+     "extent": 4096,
+     "types": {
+      "1": 9,
+      "2": 1
+     },
+     "vt_code": {
+      "3221": 3,
+      "322": 1,
+      "1402": 1,
+      "6368": 1,
+      "7102": 1,
+      "343": 1,
+      "352": 1,
+      "345": 1
+     }
+    },
+    "Cntr": {
+     "features": 12,
+     "geom_points": 244,
+     "extent": 4096,
+     "types": {
+      "2": 12
+     },
+     "vt_code": {
+      "7351": 12
+     }
+    },
+    "RailCL": {
+     "features": 1,
+     "geom_points": 22,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "8201": 1
+     }
+    },
+    "RdCL": {
+     "features": 91,
+     "geom_points": 729,
+     "extent": 4096,
+     "types": {
+      "2": 91
+     },
+     "vt_code": {
+      "2701": 90,
+      "2704": 1
+     }
+    },
+    "RvrCL": {
+     "features": 6,
+     "geom_points": 38,
+     "extent": 4096,
+     "types": {
+      "2": 6
+     },
+     "vt_code": {
+      "5301": 5,
+      "5322": 1
+     }
+    },
+    "TpgphArea": {
+     "features": 3,
+     "geom_points": 24,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "7401": 2,
+      "7403": 1
+     }
+    },
+    "WA": {
+     "features": 28,
+     "geom_points": 4310,
+     "extent": 4096,
+     "types": {
+      "3": 28
+     },
+     "vt_code": {
+      "5201": 27,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 10,
+     "geom_points": 70,
+     "extent": 4096,
+     "types": {
+      "2": 10
+     },
+     "vt_code": {
+      "5902": 10
+     }
+    }
+   }
+  },
+  "10/895/410": {
+   "status": 200,
+   "wire_bytes": 159,
+   "body_bytes": 159,
+   "elapsed_s": 0.728,
+   "parse_ms_python": 0.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"b03a9eb9bb59e9cfecae8c1ac05ba5ae\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:03 GMT",
+    "Cache-Control": null,
+    "Content-Length": "159"
+   },
+   "layers": {
+    "WA": {
+     "features": 1,
+     "geom_points": 5,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 14,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    }
+   }
+  },
+  "10/896/407": {
+   "status": 200,
+   "wire_bytes": 30142,
+   "body_bytes": 30142,
+   "elapsed_s": 0.641,
+   "parse_ms_python": 8.3,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"87703f1b25e1e0848f3c613beaeebd06\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:04 GMT",
+    "Cache-Control": null,
+    "Content-Length": "30142"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 163,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 26,
+     "geom_points": 30,
+     "extent": 4096,
+     "types": {
+      "1": 24,
+      "2": 2
+     },
+     "vt_code": {
+      "2941": 7,
+      "2904": 4,
+      "1403": 3,
+      "1402": 3,
+      "2942": 2,
+      "2945": 1,
+      "345": 1,
+      "6368": 1,
+      "6375": 1,
+      "2901": 1,
+      "7102": 1,
+      "411": 1
+     }
+    },
+    "Cntr": {
+     "features": 13,
+     "geom_points": 584,
+     "extent": 4096,
+     "types": {
+      "2": 13
+     },
+     "vt_code": {
+      "7351": 13
+     }
+    },
+    "RailCL": {
+     "features": 14,
+     "geom_points": 128,
+     "extent": 4096,
+     "types": {
+      "2": 14
+     },
+     "vt_code": {
+      "8201": 14
+     }
+    },
+    "RdCL": {
+     "features": 377,
+     "geom_points": 1502,
+     "extent": 4096,
+     "types": {
+      "2": 377
+     },
+     "vt_code": {
+      "2701": 374,
+      "2704": 3
+     }
+    },
+    "RvrCL": {
+     "features": 1,
+     "geom_points": 3,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "5301": 1
+     }
+    },
+    "TpgphArea": {
+     "features": 2,
+     "geom_points": 12,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "7403": 2
+     }
+    },
+    "WA": {
+     "features": 127,
+     "geom_points": 6310,
+     "extent": 4096,
+     "types": {
+      "3": 127
+     },
+     "vt_code": {
+      "5201": 112,
+      "5203": 12,
+      "5211": 2,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 14,
+     "geom_points": 53,
+     "extent": 4096,
+     "types": {
+      "2": 14
+     },
+     "vt_code": {
+      "5902": 14
+     }
+    },
+    "WStrA": {
+     "features": 1,
+     "geom_points": 15,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5411": 1
+     }
+    }
+   }
+  },
+  "10/896/408": {
+   "status": 200,
+   "wire_bytes": 71713,
+   "body_bytes": 71713,
+   "elapsed_s": 0.826,
+   "parse_ms_python": 18.9,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"3814b6c7f8a892ea22fc6058041da72b\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:04 GMT",
+    "Cache-Control": null,
+    "Content-Length": "71713"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 239,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 37,
+     "geom_points": 38,
+     "extent": 4096,
+     "types": {
+      "1": 36,
+      "2": 1
+     },
+     "vt_code": {
+      "2941": 9,
+      "7102": 4,
+      "1403": 4,
+      "2904": 3,
+      "1402": 3,
+      "3221": 2,
+      "352": 2,
+      "322": 2,
+      "2901": 2,
+      "1401": 1,
+      "6367": 1,
+      "343": 1,
+      "2945": 1,
+      "2942": 1,
+      "411": 1
+     }
+    },
+    "Cntr": {
+     "features": 67,
+     "geom_points": 3061,
+     "extent": 4096,
+     "types": {
+      "2": 67
+     },
+     "vt_code": {
+      "7351": 67
+     }
+    },
+    "RailCL": {
+     "features": 27,
+     "geom_points": 302,
+     "extent": 4096,
+     "types": {
+      "2": 27
+     },
+     "vt_code": {
+      "8201": 27
+     }
+    },
+    "RdCL": {
+     "features": 614,
+     "geom_points": 4142,
+     "extent": 4096,
+     "types": {
+      "2": 614
+     },
+     "vt_code": {
+      "2701": 603,
+      "2704": 11
+     }
+    },
+    "RvrCL": {
+     "features": 52,
+     "geom_points": 585,
+     "extent": 4096,
+     "types": {
+      "2": 52
+     },
+     "vt_code": {
+      "5301": 46,
+      "5322": 6
+     }
+    },
+    "TpgphArea": {
+     "features": 3,
+     "geom_points": 25,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "7403": 2,
+      "7401": 1
+     }
+    },
+    "WA": {
+     "features": 204,
+     "geom_points": 15036,
+     "extent": 4096,
+     "types": {
+      "3": 204
+     },
+     "vt_code": {
+      "5201": 183,
+      "5203": 12,
+      "5211": 4,
+      "5202": 4,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 13,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    },
+    "WStrA": {
+     "features": 6,
+     "geom_points": 28,
+     "extent": 4096,
+     "types": {
+      "3": 6
+     },
+     "vt_code": {
+      "5411": 6
+     }
+    }
+   }
+  },
+  "10/896/409": {
+   "status": 200,
+   "wire_bytes": 49145,
+   "body_bytes": 49145,
+   "elapsed_s": 0.679,
+   "parse_ms_python": 13.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"d5c8178ced041af3a0ef5962a6cb944f\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:04 GMT",
+    "Cache-Control": null,
+    "Content-Length": "49145"
+   },
+   "layers": {
+    "Anno": {
+     "features": 24,
+     "geom_points": 28,
+     "extent": 4096,
+     "types": {
+      "1": 23,
+      "2": 1
+     },
+     "vt_code": {
+      "2941": 7,
+      "1403": 6,
+      "2901": 2,
+      "7102": 2,
+      "3221": 1,
+      "6368": 1,
+      "1402": 1,
+      "322": 1,
+      "343": 1,
+      "411": 1,
+      "2904": 1
+     }
+    },
+    "Cntr": {
+     "features": 60,
+     "geom_points": 2997,
+     "extent": 4096,
+     "types": {
+      "2": 60
+     },
+     "vt_code": {
+      "7351": 60
+     }
+    },
+    "RailCL": {
+     "features": 29,
+     "geom_points": 220,
+     "extent": 4096,
+     "types": {
+      "2": 29
+     },
+     "vt_code": {
+      "8201": 29
+     }
+    },
+    "RdCL": {
+     "features": 343,
+     "geom_points": 2886,
+     "extent": 4096,
+     "types": {
+      "2": 343
+     },
+     "vt_code": {
+      "2701": 331,
+      "2704": 12
+     }
+    },
+    "RvrCL": {
+     "features": 99,
+     "geom_points": 1341,
+     "extent": 4096,
+     "types": {
+      "2": 99
+     },
+     "vt_code": {
+      "5301": 99
+     }
+    },
+    "TpgphArea": {
+     "features": 5,
+     "geom_points": 54,
+     "extent": 4096,
+     "types": {
+      "3": 5
+     },
+     "vt_code": {
+      "7403": 4,
+      "7401": 1
+     }
+    },
+    "WA": {
+     "features": 158,
+     "geom_points": 9186,
+     "extent": 4096,
+     "types": {
+      "3": 158
+     },
+     "vt_code": {
+      "5201": 141,
+      "5202": 10,
+      "5211": 4,
+      "5203": 2,
+      "5103": 1
+     }
+    }
+   }
+  },
+  "10/896/410": {
+   "status": 200,
+   "wire_bytes": 1963,
+   "body_bytes": 1963,
+   "elapsed_s": 0.898,
+   "parse_ms_python": 0.5,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"8b5560bdcbc3a80e8f3f9a7f5b561f6a\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:04 GMT",
+    "Cache-Control": null,
+    "Content-Length": "1963"
+   },
+   "layers": {
+    "Anno": {
+     "features": 3,
+     "geom_points": 3,
+     "extent": 4096,
+     "types": {
+      "1": 3
+     },
+     "vt_code": {
+      "343": 1,
+      "1403": 1,
+      "7102": 1
+     }
+    },
+    "Cntr": {
+     "features": 2,
+     "geom_points": 40,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "7351": 2
+     }
+    },
+    "RdCL": {
+     "features": 11,
+     "geom_points": 83,
+     "extent": 4096,
+     "types": {
+      "2": 11
+     },
+     "vt_code": {
+      "2701": 11
+     }
+    },
+    "WA": {
+     "features": 3,
+     "geom_points": 1316,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "5201": 2,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 1,
+     "geom_points": 13,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "5902": 1
+     }
+    }
+   }
+  },
+  "10/897/407": {
+   "status": 200,
+   "wire_bytes": 143202,
+   "body_bytes": 143202,
+   "elapsed_s": 1.175,
+   "parse_ms_python": 39.2,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"d284d04e43364790ace60e4a688adb07\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:05 GMT",
+    "Cache-Control": null,
+    "Content-Length": "143202"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 3,
+     "geom_points": 580,
+     "extent": 4096,
+     "types": {
+      "2": 3
+     },
+     "vt_code": {
+      "1211": 3
+     }
+    },
+    "Anno": {
+     "features": 76,
+     "geom_points": 83,
+     "extent": 4096,
+     "types": {
+      "1": 73,
+      "2": 3
+     },
+     "vt_code": {
+      "2941": 28,
+      "1402": 16,
+      "1403": 7,
+      "2904": 5,
+      "2942": 4,
+      "2901": 4,
+      "7102": 3,
+      "411": 2,
+      "7201": 2,
+      "6367": 1,
+      "316": 1,
+      "140": 1,
+      "332": 1,
+      "315": 1
+     }
+    },
+    "Cntr": {
+     "features": 40,
+     "geom_points": 2417,
+     "extent": 4096,
+     "types": {
+      "2": 40
+     },
+     "vt_code": {
+      "7351": 40
+     }
+    },
+    "RailCL": {
+     "features": 45,
+     "geom_points": 443,
+     "extent": 4096,
+     "types": {
+      "2": 45
+     },
+     "vt_code": {
+      "8201": 45
+     }
+    },
+    "RdCL": {
+     "features": 1684,
+     "geom_points": 7303,
+     "extent": 4096,
+     "types": {
+      "2": 1684
+     },
+     "vt_code": {
+      "2701": 1675,
+      "2704": 9
+     }
+    },
+    "RvrCL": {
+     "features": 31,
+     "geom_points": 85,
+     "extent": 4096,
+     "types": {
+      "2": 31
+     },
+     "vt_code": {
+      "5301": 26,
+      "5322": 5
+     }
+    },
+    "TpgphArea": {
+     "features": 2,
+     "geom_points": 19,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "7403": 2
+     }
+    },
+    "WA": {
+     "features": 723,
+     "geom_points": 31419,
+     "extent": 4096,
+     "types": {
+      "3": 723
+     },
+     "vt_code": {
+      "5201": 639,
+      "5203": 74,
+      "5211": 7,
+      "5202": 2,
+      "5103": 1
+     }
+    },
+    "WRltLine": {
+     "features": 2,
+     "geom_points": 12,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "5902": 2
+     }
+    },
+    "WStrA": {
+     "features": 3,
+     "geom_points": 54,
+     "extent": 4096,
+     "types": {
+      "3": 3
+     },
+     "vt_code": {
+      "5411": 3
+     }
+    }
+   }
+  },
+  "10/897/408": {
+   "status": 200,
+   "wire_bytes": 63124,
+   "body_bytes": 63124,
+   "elapsed_s": 0.655,
+   "parse_ms_python": 15.7,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"62de88fbac8322e1c31c935cbdb4ada1\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:19 GMT",
+    "Cache-Control": null,
+    "Content-Length": "63124"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 3,
+     "geom_points": 366,
+     "extent": 4096,
+     "types": {
+      "2": 3
+     },
+     "vt_code": {
+      "1211": 3
+     }
+    },
+    "Anno": {
+     "features": 20,
+     "geom_points": 24,
+     "extent": 4096,
+     "types": {
+      "1": 19,
+      "2": 1
+     },
+     "vt_code": {
+      "2941": 5,
+      "1403": 4,
+      "2901": 3,
+      "7102": 2,
+      "315": 2,
+      "7201": 2,
+      "1402": 1,
+      "411": 1
+     }
+    },
+    "Cntr": {
+     "features": 56,
+     "geom_points": 3460,
+     "extent": 4096,
+     "types": {
+      "2": 56
+     },
+     "vt_code": {
+      "7351": 56
+     }
+    },
+    "RailCL": {
+     "features": 3,
+     "geom_points": 144,
+     "extent": 4096,
+     "types": {
+      "2": 3
+     },
+     "vt_code": {
+      "8201": 3
+     }
+    },
+    "RdCL": {
+     "features": 290,
+     "geom_points": 4217,
+     "extent": 4096,
+     "types": {
+      "2": 290
+     },
+     "vt_code": {
+      "2701": 286,
+      "2704": 4
+     }
+    },
+    "RvrCL": {
+     "features": 79,
+     "geom_points": 826,
+     "extent": 4096,
+     "types": {
+      "2": 79
+     },
+     "vt_code": {
+      "5301": 73,
+      "5322": 6
+     }
+    },
+    "TpgphArea": {
+     "features": 1,
+     "geom_points": 5,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "7403": 1
+     }
+    },
+    "WA": {
+     "features": 127,
+     "geom_points": 14844,
+     "extent": 4096,
+     "types": {
+      "3": 127
+     },
+     "vt_code": {
+      "5201": 115,
+      "5203": 8,
+      "5211": 2,
+      "5202": 2
+     }
+    }
+   }
+  },
+  "10/897/409": {
+   "status": 200,
+   "wire_bytes": 59917,
+   "body_bytes": 59917,
+   "elapsed_s": 1.133,
+   "parse_ms_python": 14.7,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"97db7cda152b35bb52adec3ce6a4ae7d\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:05 GMT",
+    "Cache-Control": null,
+    "Content-Length": "59917"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 2,
+     "geom_points": 207,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "1211": 2
+     }
+    },
+    "Anno": {
+     "features": 12,
+     "geom_points": 13,
+     "extent": 4096,
+     "types": {
+      "2": 1,
+      "1": 11
+     },
+     "vt_code": {
+      "2901": 4,
+      "7102": 3,
+      "140": 1,
+      "2941": 1,
+      "1402": 1,
+      "315": 1,
+      "7201": 1
+     }
+    },
+    "Cntr": {
+     "features": 87,
+     "geom_points": 4096,
+     "extent": 4096,
+     "types": {
+      "2": 87
+     },
+     "vt_code": {
+      "7351": 87
+     }
+    },
+    "RailCL": {
+     "features": 3,
+     "geom_points": 34,
+     "extent": 4096,
+     "types": {
+      "2": 3
+     },
+     "vt_code": {
+      "8201": 3
+     }
+    },
+    "RdCL": {
+     "features": 191,
+     "geom_points": 3544,
+     "extent": 4096,
+     "types": {
+      "2": 191
+     },
+     "vt_code": {
+      "2701": 185,
+      "2704": 6
+     }
+    },
+    "RvrCL": {
+     "features": 53,
+     "geom_points": 1208,
+     "extent": 4096,
+     "types": {
+      "2": 53
+     },
+     "vt_code": {
+      "5301": 50,
+      "5302": 3
+     }
+    },
+    "WA": {
+     "features": 60,
+     "geom_points": 15171,
+     "extent": 4096,
+     "types": {
+      "3": 60
+     },
+     "vt_code": {
+      "5201": 55,
+      "5203": 2,
+      "5103": 1,
+      "5202": 1,
+      "5211": 1
+     }
+    }
+   }
+  },
+  "10/897/410": {
+   "status": 200,
+   "wire_bytes": 64323,
+   "body_bytes": 64323,
+   "elapsed_s": 1.443,
+   "parse_ms_python": 16.8,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"5b4189b6f2670ff6940a8206df12e2ee\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:23 GMT",
+    "Cache-Control": null,
+    "Content-Length": "64323"
+   },
+   "layers": {
+    "Anno": {
+     "features": 21,
+     "geom_points": 23,
+     "extent": 4096,
+     "types": {
+      "1": 20,
+      "2": 1
+     },
+     "vt_code": {
+      "2941": 5,
+      "7102": 4,
+      "1403": 3,
+      "322": 2,
+      "3221": 2,
+      "2901": 2,
+      "1402": 1,
+      "6376": 1,
+      "2904": 1
+     }
+    },
+    "Cntr": {
+     "features": 73,
+     "geom_points": 3323,
+     "extent": 4096,
+     "types": {
+      "2": 73
+     },
+     "vt_code": {
+      "7351": 73
+     }
+    },
+    "RailCL": {
+     "features": 5,
+     "geom_points": 171,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "8201": 5
+     }
+    },
+    "RdCL": {
+     "features": 210,
+     "geom_points": 2757,
+     "extent": 4096,
+     "types": {
+      "2": 210
+     },
+     "vt_code": {
+      "2701": 198,
+      "2704": 12
+     }
+    },
+    "RvrCL": {
+     "features": 26,
+     "geom_points": 191,
+     "extent": 4096,
+     "types": {
+      "2": 26
+     },
+     "vt_code": {
+      "5301": 23,
+      "5322": 3
+     }
+    },
+    "TpgphArea": {
+     "features": 33,
+     "geom_points": 327,
+     "extent": 4096,
+     "types": {
+      "3": 33
+     },
+     "vt_code": {
+      "7403": 33
+     }
+    },
+    "WA": {
+     "features": 84,
+     "geom_points": 18252,
+     "extent": 4096,
+     "types": {
+      "3": 84
+     },
+     "vt_code": {
+      "5201": 75,
+      "5203": 5,
+      "5211": 2,
+      "5103": 1,
+      "5102": 1
+     }
+    }
+   }
+  },
+  "10/898/407": {
+   "status": 200,
+   "wire_bytes": 95634,
+   "body_bytes": 95634,
+   "elapsed_s": 1.181,
+   "parse_ms_python": 25.6,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"40972cf92eba5da7afe80095adbbc7ad\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:17 GMT",
+    "Cache-Control": null,
+    "Content-Length": "95634"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 37,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 44,
+     "geom_points": 46,
+     "extent": 4096,
+     "types": {
+      "1": 43,
+      "2": 1
+     },
+     "vt_code": {
+      "1403": 15,
+      "2941": 9,
+      "1402": 8,
+      "2901": 7,
+      "2904": 2,
+      "322": 1,
+      "311": 1,
+      "7102": 1
+     }
+    },
+    "Cntr": {
+     "features": 64,
+     "geom_points": 3041,
+     "extent": 4096,
+     "types": {
+      "2": 64
+     },
+     "vt_code": {
+      "7351": 64
+     }
+    },
+    "RailCL": {
+     "features": 33,
+     "geom_points": 382,
+     "extent": 4096,
+     "types": {
+      "2": 33
+     },
+     "vt_code": {
+      "8201": 33
+     }
+    },
+    "RdCL": {
+     "features": 770,
+     "geom_points": 5744,
+     "extent": 4096,
+     "types": {
+      "2": 770
+     },
+     "vt_code": {
+      "2701": 761,
+      "2704": 9
+     }
+    },
+    "RvrCL": {
+     "features": 126,
+     "geom_points": 944,
+     "extent": 4096,
+     "types": {
+      "2": 126
+     },
+     "vt_code": {
+      "5301": 111,
+      "5322": 15
+     }
+    },
+    "WA": {
+     "features": 459,
+     "geom_points": 20918,
+     "extent": 4096,
+     "types": {
+      "3": 459
+     },
+     "vt_code": {
+      "5201": 426,
+      "5202": 15,
+      "5203": 11,
+      "5211": 7
+     }
+    }
+   }
+  },
+  "10/898/408": {
+   "status": 200,
+   "wire_bytes": 36486,
+   "body_bytes": 36486,
+   "elapsed_s": 0.818,
+   "parse_ms_python": 8.8,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"f4189f875cb168b07b12900738f147a2\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:17 GMT",
+    "Cache-Control": null,
+    "Content-Length": "36486"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 4,
+     "geom_points": 144,
+     "extent": 4096,
+     "types": {
+      "2": 4
+     },
+     "vt_code": {
+      "1211": 4
+     }
+    },
+    "Anno": {
+     "features": 13,
+     "geom_points": 16,
+     "extent": 4096,
+     "types": {
+      "1": 11,
+      "2": 2
+     },
+     "vt_code": {
+      "1403": 3,
+      "315": 3,
+      "2901": 2,
+      "7102": 2,
+      "7201": 1,
+      "140": 1,
+      "322": 1
+     }
+    },
+    "Cntr": {
+     "features": 51,
+     "geom_points": 3798,
+     "extent": 4096,
+     "types": {
+      "2": 51
+     },
+     "vt_code": {
+      "7351": 51
+     }
+    },
+    "RdCL": {
+     "features": 104,
+     "geom_points": 2605,
+     "extent": 4096,
+     "types": {
+      "2": 104
+     },
+     "vt_code": {
+      "2701": 92,
+      "2704": 12
+     }
+    },
+    "RvrCL": {
+     "features": 61,
+     "geom_points": 830,
+     "extent": 4096,
+     "types": {
+      "2": 61
+     },
+     "vt_code": {
+      "5301": 56,
+      "5322": 5
+     }
+    },
+    "TpgphArea": {
+     "features": 1,
+     "geom_points": 7,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "7403": 1
+     }
+    },
+    "WA": {
+     "features": 28,
+     "geom_points": 7716,
+     "extent": 4096,
+     "types": {
+      "3": 28
+     },
+     "vt_code": {
+      "5201": 25,
+      "5202": 2,
+      "5211": 1
+     }
+    }
+   }
+  },
+  "10/898/409": {
+   "status": 200,
+   "wire_bytes": 65880,
+   "body_bytes": 65880,
+   "elapsed_s": 0.774,
+   "parse_ms_python": 15.9,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"a686921d1b68fee27a522d5230ce61f0\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:17 GMT",
+    "Cache-Control": null,
+    "Content-Length": "65880"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 10,
+     "geom_points": 645,
+     "extent": 4096,
+     "types": {
+      "2": 10
+     },
+     "vt_code": {
+      "1211": 10
+     }
+    },
+    "Anno": {
+     "features": 18,
+     "geom_points": 24,
+     "extent": 4096,
+     "types": {
+      "2": 4,
+      "1": 14
+     },
+     "vt_code": {
+      "1403": 5,
+      "322": 3,
+      "315": 2,
+      "7102": 2,
+      "2901": 2,
+      "333": 1,
+      "346": 1,
+      "7201": 1,
+      "1402": 1
+     }
+    },
+    "Cntr": {
+     "features": 74,
+     "geom_points": 5110,
+     "extent": 4096,
+     "types": {
+      "2": 74
+     },
+     "vt_code": {
+      "7351": 74
+     }
+    },
+    "RailCL": {
+     "features": 2,
+     "geom_points": 40,
+     "extent": 4096,
+     "types": {
+      "2": 2
+     },
+     "vt_code": {
+      "8201": 2
+     }
+    },
+    "RdCL": {
+     "features": 196,
+     "geom_points": 3272,
+     "extent": 4096,
+     "types": {
+      "2": 196
+     },
+     "vt_code": {
+      "2701": 179,
+      "2704": 17
+     }
+    },
+    "RvrCL": {
+     "features": 43,
+     "geom_points": 674,
+     "extent": 4096,
+     "types": {
+      "2": 43
+     },
+     "vt_code": {
+      "5301": 41,
+      "5302": 1,
+      "5322": 1
+     }
+    },
+    "TpgphArea": {
+     "features": 6,
+     "geom_points": 50,
+     "extent": 4096,
+     "types": {
+      "3": 6
+     },
+     "vt_code": {
+      "7403": 5,
+      "7401": 1
+     }
+    },
+    "WA": {
+     "features": 34,
+     "geom_points": 17223,
+     "extent": 4096,
+     "types": {
+      "3": 34
+     },
+     "vt_code": {
+      "5201": 30,
+      "5203": 2,
+      "5202": 1,
+      "5102": 1
+     }
+    }
+   }
+  },
+  "10/898/410": {
+   "status": 200,
+   "wire_bytes": 70666,
+   "body_bytes": 70666,
+   "elapsed_s": 0.967,
+   "parse_ms_python": 17.1,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"c928c7bcbc1e696c7332474cd15f8e77\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:56:17 GMT",
+    "Cache-Control": null,
+    "Content-Length": "70666"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 1,
+     "geom_points": 15,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "1211": 1
+     }
+    },
+    "Anno": {
+     "features": 21,
+     "geom_points": 21,
+     "extent": 4096,
+     "types": {
+      "1": 21
+     },
+     "vt_code": {
+      "1403": 4,
+      "7102": 3,
+      "3221": 3,
+      "322": 2,
+      "343": 2,
+      "2941": 2,
+      "7201": 1,
+      "352": 1,
+      "316": 1,
+      "2904": 1,
+      "1402": 1
+     }
+    },
+    "Cntr": {
+     "features": 54,
+     "geom_points": 3010,
+     "extent": 4096,
+     "types": {
+      "2": 54
+     },
+     "vt_code": {
+      "7351": 54
+     }
+    },
+    "RailCL": {
+     "features": 1,
+     "geom_points": 189,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "8201": 1
+     }
+    },
+    "RdCL": {
+     "features": 139,
+     "geom_points": 2394,
+     "extent": 4096,
+     "types": {
+      "2": 139
+     },
+     "vt_code": {
+      "2701": 135,
+      "2704": 4
+     }
+    },
+    "RvrCL": {
+     "features": 32,
+     "geom_points": 152,
+     "extent": 4096,
+     "types": {
+      "2": 32
+     },
+     "vt_code": {
+      "5301": 30,
+      "5322": 2
+     }
+    },
+    "WA": {
+     "features": 55,
+     "geom_points": 23330,
+     "extent": 4096,
+     "types": {
+      "3": 55
+     },
+     "vt_code": {
+      "5201": 49,
+      "5203": 3,
+      "5103": 1,
+      "5202": 1,
+      "5102": 1
+     }
+    },
+    "WRltLine": {
+     "features": 1,
+     "geom_points": 4,
+     "extent": 4096,
+     "types": {
+      "2": 1
+     },
+     "vt_code": {
+      "5902": 1
+     }
+    }
+   }
+  },
+  "11/1793/816": {
+   "status": 200,
+   "wire_bytes": 65716,
+   "body_bytes": 65716,
+   "elapsed_s": 0.876,
+   "parse_ms_python": 33.5,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"803e65a37f7959f0659eef672942929b\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:58:46 GMT",
+    "Cache-Control": null,
+    "Content-Length": "65716"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 11,
+     "geom_points": 850,
+     "extent": 4096,
+     "types": {
+      "2": 11
+     },
+     "vt_code": {
+      "1212": 8,
+      "1211": 3
+     }
+    },
+    "Anno": {
+     "features": 59,
+     "geom_points": 79,
+     "extent": 4096,
+     "types": {
+      "1": 48,
+      "2": 11
+     },
+     "vt_code": {
+      "422": 16,
+      "322": 5,
+      "2901": 4,
+      "312": 4,
+      "7102": 3,
+      "7201": 3,
+      "2941": 3,
+      "421": 3,
+      "6341": 2,
+      "532": 2,
+      "411": 2,
+      "412": 2,
+      "347": 1,
+      "522": 1,
+      "2943": 1,
+      "2904": 1,
+      "2945": 1,
+      "332": 1,
+      "2942": 1,
+      "110": 1,
+      "413": 1,
+      "321": 1
+     }
+    },
+    "Cntr": {
+     "features": 108,
+     "geom_points": 4763,
+     "extent": 4096,
+     "types": {
+      "2": 108
+     },
+     "vt_code": {
+      "7351": 107,
+      "7352": 1
+     }
+    },
+    "RailCL": {
+     "features": 82,
+     "geom_points": 301,
+     "extent": 4096,
+     "types": {
+      "2": 82
+     },
+     "vt_code": {
+      "8201": 82
+     }
+    },
+    "RdCL": {
+     "features": 640,
+     "geom_points": 2611,
+     "extent": 4096,
+     "types": {
+      "2": 640
+     },
+     "vt_code": {
+      "2701": 484,
+      "2703": 152,
+      "2704": 4
+     }
+    },
+    "RvrCL": {
+     "features": 13,
+     "geom_points": 73,
+     "extent": 4096,
+     "types": {
+      "2": 13
+     },
+     "vt_code": {
+      "5301": 7,
+      "5322": 6
+     }
+    },
+    "WA": {
+     "features": 134,
+     "geom_points": 10414,
+     "extent": 4096,
+     "types": {
+      "3": 134
+     },
+     "vt_code": {
+      "5201": 124,
+      "5203": 8,
+      "5211": 1,
+      "5101": 1
+     }
+    }
+   }
+  },
+  "11/1793/817": {
+   "status": 200,
+   "wire_bytes": 55845,
+   "body_bytes": 55845,
+   "elapsed_s": 0.765,
+   "parse_ms_python": 26.7,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"ea86bc52f94bb031b026a362222b6347\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:59:00 GMT",
+    "Cache-Control": null,
+    "Content-Length": "55845"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 11,
+     "geom_points": 632,
+     "extent": 4096,
+     "types": {
+      "2": 11
+     },
+     "vt_code": {
+      "1212": 10,
+      "1221": 1
+     }
+    },
+    "Anno": {
+     "features": 61,
+     "geom_points": 73,
+     "extent": 4096,
+     "types": {
+      "2": 5,
+      "1": 56
+     },
+     "vt_code": {
+      "312": 11,
+      "2901": 8,
+      "7201": 7,
+      "2941": 6,
+      "7102": 5,
+      "422": 4,
+      "322": 4,
+      "411": 2,
+      "110": 2,
+      "7101": 2,
+      "130": 2,
+      "412": 2,
+      "431": 1,
+      "413": 1,
+      "323": 1,
+      "2904": 1,
+      "2944": 1,
+      "332": 1
+     }
+    },
+    "Cntr": {
+     "features": 124,
+     "geom_points": 8700,
+     "extent": 4096,
+     "types": {
+      "2": 124
+     },
+     "vt_code": {
+      "7351": 113,
+      "7352": 9,
+      "7353": 2
+     }
+    },
+    "RailCL": {
+     "features": 23,
+     "geom_points": 107,
+     "extent": 4096,
+     "types": {
+      "2": 23
+     },
+     "vt_code": {
+      "8201": 23
+     }
+    },
+    "RdCL": {
+     "features": 462,
+     "geom_points": 3068,
+     "extent": 4096,
+     "types": {
+      "2": 462
+     },
+     "vt_code": {
+      "2701": 337,
+      "2703": 106,
+      "2704": 11,
+      "2721": 8
+     }
+    },
+    "RvrCL": {
+     "features": 34,
+     "geom_points": 697,
+     "extent": 4096,
+     "types": {
+      "2": 34
+     },
+     "vt_code": {
+      "5301": 34
+     }
+    },
+    "WA": {
+     "features": 51,
+     "geom_points": 4724,
+     "extent": 4096,
+     "types": {
+      "3": 51
+     },
+     "vt_code": {
+      "5201": 43,
+      "5211": 3,
+      "5202": 3,
+      "5101": 1,
+      "5203": 1
+     }
+    },
+    "WStrA": {
+     "features": 6,
+     "geom_points": 37,
+     "extent": 4096,
+     "types": {
+      "3": 6
+     },
+     "vt_code": {
+      "5411": 6
+     }
+    }
+   }
+  },
+  "11/1794/816": {
+   "status": 200,
+   "wire_bytes": 64078,
+   "body_bytes": 64078,
+   "elapsed_s": 1.304,
+   "parse_ms_python": 16.0,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"5289e33cd5d0e53e40f65353b19cec68\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:58:57 GMT",
+    "Cache-Control": null,
+    "Content-Length": "64078"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 5,
+     "geom_points": 596,
+     "extent": 4096,
+     "types": {
+      "2": 5
+     },
+     "vt_code": {
+      "1212": 5
+     }
+    },
+    "Anno": {
+     "features": 50,
+     "geom_points": 59,
+     "extent": 4096,
+     "types": {
+      "2": 7,
+      "1": 43
+     },
+     "vt_code": {
+      "422": 8,
+      "2901": 7,
+      "7102": 6,
+      "312": 5,
+      "2941": 4,
+      "322": 3,
+      "411": 3,
+      "412": 3,
+      "110": 2,
+      "7201": 2,
+      "413": 1,
+      "2904": 1,
+      "7101": 1,
+      "2944": 1,
+      "421": 1,
+      "532": 1,
+      "6341": 1
+     }
+    },
+    "Cntr": {
+     "features": 121,
+     "geom_points": 9026,
+     "extent": 4096,
+     "types": {
+      "2": 121
+     },
+     "vt_code": {
+      "7351": 116,
+      "7352": 5
+     }
+    },
+    "RailCL": {
+     "features": 19,
+     "geom_points": 77,
+     "extent": 4096,
+     "types": {
+      "2": 19
+     },
+     "vt_code": {
+      "8201": 19
+     }
+    },
+    "RdCL": {
+     "features": 389,
+     "geom_points": 2329,
+     "extent": 4096,
+     "types": {
+      "2": 389
+     },
+     "vt_code": {
+      "2701": 274,
+      "2703": 111,
+      "2704": 4
+     }
+    },
+    "RvrCL": {
+     "features": 21,
+     "geom_points": 106,
+     "extent": 4096,
+     "types": {
+      "2": 21
+     },
+     "vt_code": {
+      "5301": 17,
+      "5322": 4
+     }
+    },
+    "TpgphArea": {
+     "features": 2,
+     "geom_points": 20,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "7403": 2
+     }
+    },
+    "WA": {
+     "features": 69,
+     "geom_points": 10605,
+     "extent": 4096,
+     "types": {
+      "3": 69
+     },
+     "vt_code": {
+      "5201": 60,
+      "5203": 8,
+      "5211": 1
+     }
+    }
+   }
+  },
+  "11/1794/817": {
+   "status": 200,
+   "wire_bytes": 47928,
+   "body_bytes": 47928,
+   "elapsed_s": 1.18,
+   "parse_ms_python": 11.9,
+   "headers": {
+    "Content-Type": "application/octet-stream",
+    "Content-Encoding": null,
+    "ETag": "\"4ae6043d702902c2e83927023e51cec3\"",
+    "Last-Modified": "Sat, 01 Mar 2025 15:58:57 GMT",
+    "Cache-Control": null,
+    "Content-Length": "47928"
+   },
+   "layers": {
+    "AdmBdry": {
+     "features": 7,
+     "geom_points": 422,
+     "extent": 4096,
+     "types": {
+      "2": 7
+     },
+     "vt_code": {
+      "1212": 7
+     }
+    },
+    "Anno": {
+     "features": 59,
+     "geom_points": 64,
+     "extent": 4096,
+     "types": {
+      "1": 55,
+      "2": 4
+     },
+     "vt_code": {
+      "312": 20,
+      "7201": 14,
+      "7102": 5,
+      "110": 3,
+      "130": 3,
+      "2901": 3,
+      "322": 3,
+      "333": 2,
+      "412": 2,
+      "323": 2,
+      "521": 1,
+      "7101": 1
+     }
+    },
+    "Cntr": {
+     "features": 131,
+     "geom_points": 14913,
+     "extent": 4096,
+     "types": {
+      "2": 131
+     },
+     "vt_code": {
+      "7351": 116,
+      "7353": 9,
+      "7352": 6
+     }
+    },
+    "RdCL": {
+     "features": 143,
+     "geom_points": 1474,
+     "extent": 4096,
+     "types": {
+      "2": 143
+     },
+     "vt_code": {
+      "2701": 104,
+      "2703": 33,
+      "2704": 4,
+      "2721": 2
+     }
+    },
+    "RvrCL": {
+     "features": 36,
+     "geom_points": 763,
+     "extent": 4096,
+     "types": {
+      "2": 36
+     },
+     "vt_code": {
+      "5301": 36
+     }
+    },
+    "TpgphArea": {
+     "features": 2,
+     "geom_points": 9,
+     "extent": 4096,
+     "types": {
+      "3": 2
+     },
+     "vt_code": {
+      "7403": 2
+     }
+    },
+    "WA": {
+     "features": 23,
+     "geom_points": 1582,
+     "extent": 4096,
+     "types": {
+      "3": 23
+     },
+     "vt_code": {
+      "5201": 20,
+      "5211": 2,
+      "5202": 1
+     }
+    },
+    "WStrA": {
+     "features": 1,
+     "geom_points": 6,
+     "extent": 4096,
+     "types": {
+      "3": 1
+     },
+     "vt_code": {
+      "5401": 1
+     }
+    }
+   }
+  }
+ }
+}

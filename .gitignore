@@ -1,0 +1,6 @@
+# Fetched data is never committed (code-only distribution, D-01)
+phase0/tiles/
+*.pbf
+!phase0/adsbprobe.koplugin/samples/*.pbf
+*.zip
+__pycache__/

@@ -1,0 +1,74 @@
+{
+ "airports.csv": {
+  "bytes": 12790649,
+  "rows": 86582,
+  "elapsed_s": 6.3,
+  "last_modified": "Sat, 19 Dec 2026 02:54:05 GMT",
+  "etag": "\"6b25f1cd-c32b79\""
+ },
+ "runways.csv": {
+  "bytes": 4093189,
+  "rows": 49955,
+  "elapsed_s": 2.01,
+  "last_modified": "Sat, 19 Dec 2026 02:54:05 GMT",
+  "etag": "\"6b25f1cd-3e7505\""
+ },
+ "jp_airports_total": 3748,
+ "jp_by_type": {
+  "seaplane_base": 6,
+  "heliport": 3041,
+  "closed": 419,
+  "small_airport": 171,
+  "balloonport": 3,
+  "large_airport": 29,
+  "medium_airport": 79
+ },
+ "jp_kept": 279,
+ "jp_kept_by_type": {
+  "small_airport": 171,
+  "large_airport": 29,
+  "medium_airport": 79
+ },
+ "jp_runways_kept": 164,
+ "jp_runways_with_endpoints": 152,
+ "jp_runways_closed": 4,
+ "extract_json_bytes": 65522,
+ "presets": {
+  "RJBB": {
+   "name": "Kansai International Airport",
+   "lat": 34.427299,
+   "lon": 135.244003,
+   "type": "large_airport"
+  },
+  "RJOO": {
+   "name": "Osaka Itami International Airport",
+   "lat": 34.780853,
+   "lon": 135.440829,
+   "type": "large_airport"
+  },
+  "RJTT": {
+   "name": "Tokyo Haneda International Airport",
+   "lat": 35.549678,
+   "lon": 139.786958,
+   "type": "large_airport"
+  },
+  "RJAA": {
+   "name": "Narita International Airport",
+   "lat": 35.76858,
+   "lon": 140.388714,
+   "type": "large_airport"
+  },
+  "RJFF": {
+   "name": "Fukuoka Airport",
+   "lat": 33.585899353027344,
+   "lon": 130.4510040283203,
+   "type": "large_airport"
+  },
+  "ROAH": {
+   "name": "Naha International Airport",
+   "lat": 26.192437,
+   "lon": 127.639804,
+   "type": "large_airport"
+  }
+ }
+}
