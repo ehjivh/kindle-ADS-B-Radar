@@ -1061,7 +1061,7 @@ do
     }, "dep")
     check("airlabs dep parse", dep_flights ~= nil
         and #dep_flights == 3, dep_err)
-    check("airlabs dep sorted by scheduled",
+    check("airlabs dep sorted by effective",
         dep_flights[1].flight_iata == "MM789"
         and dep_flights[2].flight_iata == "JL456"
         and dep_flights[3].flight_iata == "NH123")
@@ -1191,32 +1191,196 @@ do
                 arr_iata = "NRT", status = "scheduled" },
         },
     }, "dep")
-    check("airlabs scheduled sort stable",
+    -- 実効時刻順：推定の無いコードシェア行（21:38）が、
+    -- 推定23:11の運航便・QF行より前に来る。
+    check("airlabs effective sort stable",
         cs_flights[1].flight_iata == "MM200"
         and cs_flights[2].flight_iata == "AA5678")
     local aggregated = AirLabs.aggregate_codeshares(
         cs_flights, "dep")
+    -- 集約後は代表便の実効時刻順（MM200 20:00、NH100 21:38、
+    -- JQ16は推定23:11で末尾）。
     check("airlabs codeshare aggregated",
         #aggregated == 3
-        and aggregated[2].flight_iata == "JQ16"
-        and aggregated[2].codeshare_count == 3,
+        and aggregated[3].flight_iata == "JQ16"
+        and aggregated[3].codeshare_count == 3,
         #aggregated)
     check("airlabs codeshare label",
-        AirLabs.flight_label(aggregated[2])
+        AirLabs.flight_label(aggregated[3])
             == "JQ16 (+他3便)")
     check("airlabs codeshare list kept",
-        aggregated[2].codeshare_flights[1] == "AA5678"
-        and aggregated[2].codeshare_flights[2] == "BA9012"
-        and aggregated[2].codeshare_flights[3] == "QF1234")
+        aggregated[3].codeshare_flights[1] == "AA5678"
+        and aggregated[3].codeshare_flights[2] == "BA9012"
+        and aggregated[3].codeshare_flights[3] == "QF1234")
     check("airlabs codeshare off label ascii",
         AirLabs.flight_label(cs_flights[3]) == "AA5678 (CS)"
         or AirLabs.flight_label(cs_flights[2]) == "AA5678 (CS)")
     check("airlabs aggregate does not mutate",
         cs_flights[1].codeshare_count == nil)
     check("airlabs aggregated time pair",
-        AirLabs.time_pair_text(aggregated[2], "dep")
+        AirLabs.time_pair_text(aggregated[3], "dep")
             == "21:38->23:11"
-        and AirLabs.delay_badge(aggregated[2]))
+        and AirLabs.delay_badge(aggregated[3]))
+
+    -- 実効時刻：実績→推定→定刻、日付を含むUnix秒で扱う。
+    local JST = 9 * 3600
+    check("airlabs epoch utc basics",
+        AirLabs.epoch_utc("1970-01-01 00:00") == 0
+        and AirLabs.epoch_utc("2026-12-20 00:05")
+            - AirLabs.epoch_utc("2026-12-19 23:55") == 600
+        and AirLabs.epoch_utc("2024-02-29 12:00") ~= nil
+        and AirLabs.epoch_utc("2026-02-29 12:00") == nil
+        and AirLabs.epoch_utc("2026-13-01 12:00") == nil
+        and AirLabs.epoch_utc("不明") == nil
+        and AirLabs.epoch_utc(nil) == nil)
+    local eff, eff_kind = AirLabs.effective_time({
+        arr_time = "2026-12-19 17:10",
+        arr_estimated = "2026-12-19 17:30",
+        arr_actual = "2026-12-19 17:40",
+    }, "arr", JST)
+    check("airlabs effective actual first",
+        eff_kind == "actual"
+        and eff == AirLabs.epoch_utc("2026-12-19 08:40"))
+    eff, eff_kind = AirLabs.effective_time({
+        arr_time = "2026-12-19 17:10",
+        arr_estimated = "2026-12-19 17:30",
+    }, "arr", JST)
+    check("airlabs effective estimated second",
+        eff_kind == "estimated"
+        and eff == AirLabs.epoch_utc("2026-12-19 08:30"))
+    eff, eff_kind = AirLabs.effective_time({
+        dep_time = "2026-12-19 17:10",
+    }, "dep", JST)
+    check("airlabs effective scheduled last",
+        eff_kind == "scheduled"
+        and eff == AirLabs.epoch_utc("2026-12-19 08:10"))
+    -- *_utc項目があれば現地時刻項目より優先する。
+    eff, eff_kind = AirLabs.effective_time({
+        arr_actual = "2026-12-20 01:00",
+        arr_actual_utc = "2026-12-19 15:00",
+        arr_estimated_utc = "2026-12-19 14:00",
+    }, "arr", JST)
+    check("airlabs effective prefers utc fields",
+        eff_kind == "actual"
+        and eff == AirLabs.epoch_utc("2026-12-19 15:00"))
+    check("airlabs effective unknown time",
+        AirLabs.effective_time({}, "dep", JST) == nil
+        and AirLabs.effective_time(
+            { dep_time = "不明" }, "dep", JST) == nil)
+    -- parseが*_utc項目を取り込み、実効時刻を付ける。
+    local utc_flights = AirLabs.parse({
+        response = { {
+            flight_iata = "NH1", dep_iata = "KIX",
+            dep_time = "2026-12-19 23:55",
+            dep_time_utc = "2026-12-19 14:55",
+            arr_iata = "HND", status = "scheduled",
+        } },
+    }, "dep")
+    check("airlabs parse keeps utc fields",
+        utc_flights[1].dep_time_utc == "2026-12-19 14:55"
+        and utc_flights[1].effective_time
+            == AirLabs.epoch_utc("2026-12-19 14:55")
+        and utc_flights[1].effective_kind == "scheduled")
+
+    -- 日跨ぎ：23:55（前日）→00:05→00:30（翌日）の順序を保つ。
+    local midnight_now =
+        AirLabs.epoch_utc("2026-12-19 15:00") -- JST 12/20 00:00
+    local midnight = AirLabs.order_flights({
+        { flight_iata = "C3",
+            dep_time = "2026-12-20 00:30" },
+        { flight_iata = "A1",
+            dep_time = "2026-12-19 23:55" },
+        { flight_iata = "B2",
+            dep_time = "2026-12-20 00:05" },
+    }, "dep", midnight_now, false, JST)
+    check("airlabs order across midnight",
+        midnight[1].flight_iata == "A1"
+        and midnight[2].flight_iata == "B2"
+        and midnight[3].flight_iata == "C3")
+
+    -- cutoff＝現在−10分：直前10分以内と未来が先頭グループ、
+    -- 10分より前は末尾グループ、時刻不明は最後。
+    local noon = AirLabs.epoch_utc("2026-12-19 12:00")
+    local function utc_flight(iata, hhmm)
+        return { flight_iata = iata,
+            dep_time_utc = hhmm
+                and ("2026-12-19 " .. hhmm) or nil }
+    end
+    local cutoff_input = {
+        utc_flight("PAST30", "11:30"),
+        utc_flight("FUTURE", "12:30"),
+        utc_flight("NOTIME", nil),
+        utc_flight("PAST5", "11:55"),
+        utc_flight("PAST60", "11:00"),
+        utc_flight("EDGE", "11:50"),
+    }
+    local ordered = AirLabs.order_flights(
+        cutoff_input, "dep", noon, false, JST)
+    check("airlabs order cutoff grouping",
+        ordered[1].flight_iata == "EDGE"
+        and ordered[2].flight_iata == "PAST5"
+        and ordered[3].flight_iata == "FUTURE"
+        and ordered[4].flight_iata == "PAST60"
+        and ordered[5].flight_iata == "PAST30"
+        and ordered[6].flight_iata == "NOTIME")
+    check("airlabs order does not mutate input",
+        cutoff_input[1].flight_iata == "PAST30")
+    local hidden = AirLabs.order_flights(
+        cutoff_input, "dep", noon, true, JST)
+    check("airlabs order hide past",
+        #hidden == 4
+        and hidden[1].flight_iata == "EDGE"
+        and hidden[2].flight_iata == "PAST5"
+        and hidden[3].flight_iata == "FUTURE"
+        and hidden[4].flight_iata == "NOTIME")
+    -- 同時刻は便名順で安定させる。
+    local tied = AirLabs.order_flights({
+        utc_flight("ZZ9", "12:30"),
+        utc_flight("AA1", "12:30"),
+    }, "dep", noon, false, JST)
+    check("airlabs order tie by flight number",
+        tied[1].flight_iata == "AA1"
+        and tied[2].flight_iata == "ZZ9")
+
+    -- 集約後の代表実効時刻でcutoff判定する。運航便JQ16は
+    -- 定刻11:00（過去）でも推定12:30（未来）なので、
+    -- 非表示設定でも残り、未来便の位置に並ぶ。
+    local rep_flights = AirLabs.parse({
+        response = {
+            { flight_iata = "QF1234",
+                cs_flight_iata = "JQ16",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time_utc = "2026-12-19 11:00",
+                dep_time = "2026-12-19 20:00",
+                arr_iata = "CNS", status = "scheduled" },
+            { flight_iata = "JQ16",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_time_utc = "2026-12-19 11:00",
+                dep_time = "2026-12-19 20:00",
+                dep_estimated_utc = "2026-12-19 12:30",
+                dep_estimated = "2026-12-19 21:30",
+                arr_iata = "CNS", status = "scheduled" },
+            { flight_iata = "NH100",
+                dep_iata = "KIX",
+                dep_time_utc = "2026-12-19 12:10",
+                dep_time = "2026-12-19 21:10",
+                arr_iata = "HND", status = "scheduled" },
+            { flight_iata = "MM200",
+                dep_iata = "KIX",
+                dep_time_utc = "2026-12-19 11:30",
+                dep_time = "2026-12-19 20:30",
+                arr_iata = "NRT", status = "scheduled" },
+        },
+    }, "dep")
+    local rep_ordered = AirLabs.order_flights(
+        AirLabs.aggregate_codeshares(rep_flights, "dep"),
+        "dep", noon, true, JST)
+    check("airlabs aggregated representative effective",
+        #rep_ordered == 2
+        and rep_ordered[1].flight_iata == "NH100"
+        and rep_ordered[2].flight_iata == "JQ16"
+        and rep_ordered[2].codeshare_count == 1,
+        #rep_ordered)
 
     -- 相手空港の短い都市名。
     check("airlabs counterpart short names",

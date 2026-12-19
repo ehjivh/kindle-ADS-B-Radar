@@ -797,7 +797,8 @@ check("corrupt warning restored after expiry",
     frame.notice)
 frame.profiles_corrupt = false
 frame:_set_notice(nil)
--- 設定：取得・電源と情報の章が新しいページから始まること。
+-- 設定：取得・電源の章が新しいページから始まり、「情報」の
+-- 章はキャッシュ合計の直後・同一ページへ続くこと。
 frame.screen_id = "settings"
 frame.settings_page = 1
 drawn_texts = {}
@@ -810,15 +811,24 @@ frame.settings_page = 2
 drawn_texts = {}
 frame:paintTo(make_bb(), 0, 0)
 check("fetch/power starts later page",
-    drawn_exact("取得・電源") ~= nil
-    and drawn_exact("情報") == nil)
-frame.settings_page = 99
-drawn_texts = {}
-frame:paintTo(make_bb(), 0, 0)
-check("info on last settings page",
-    drawn_exact("情報") ~= nil
-    and drawn_exact("　出典・利用条件") ~= nil
-    and drawn_exact("　バージョン・出典・利用条件") == nil)
+    drawn_exact("取得・電源") ~= nil)
+-- キャッシュ合計と「情報」の章見出しが同一ページに描かれ、
+-- 情報はキャッシュ合計より下、ページ送り（上端920）とは
+-- 重ならない。設定は2ページ構成である。
+local cache_label = drawn_exact("　キャッシュ合計")
+local info_section = drawn_exact("情報")
+local info_row = drawn_exact("　出典・利用条件")
+check("info section after cache total same page",
+    cache_label ~= nil and info_section ~= nil
+    and info_row ~= nil
+    and drawn_exact("　アップデートを確認") ~= nil
+    and cache_label.y < info_section.y
+    and info_section.y < info_row.y
+    and info_row.y + 16 <= 920 - 12
+    and drawn_exact("2 / 2") ~= nil
+    and drawn_exact("　バージョン・出典・利用条件") == nil,
+    tostring(cache_label and cache_label.y) .. "/"
+        .. tostring(info_section and info_section.y))
 
 -- 非ブロッキング照会：偽トランスポートで成功・中止・離脱を確かめる。
 do
@@ -1533,7 +1543,8 @@ do
     }
     frame.airport_direction = "arr"
     drawn_texts = {}
-    frame:paintTo(make_bb(), 0, 0)
+    local nearby_bb = make_bb()
+    frame:paintTo(nearby_bb, 0, 0)
     check("airport tab label drawn",
         drawn_exact("空港") ~= nil)
     check("airport nearby guidance",
@@ -1570,12 +1581,25 @@ do
             > text_seen("推定表示（APIキー未設定）").y
         and text_seen("airlabs_key.txt").y + 16 <= 1000 - 20,
         text_seen("airlabs_key.txt").y)
-    -- タイトル行とセルの文字は行の中で少し上へ寄せてある。
-    check("airport table text raised",
-        drawn_exact("便名").y == 190
-        and text_seen("ANA123").y == 232,
-        tostring(drawn_exact("便名").y) .. "/"
-            .. tostring(text_seen("ANA123").y))
+    -- タイトル行の文字は上下の枠線・区切り線から余白を空けて
+    -- 中央に置かれる（ヘッダー背景矩形から座標を確かめる）。
+    local header_rect = nil
+    for _, r in ipairs(nearby_bb.rect_list) do
+        if r.color == 12 and r.w > 1000 and r.h >= 50 then
+            header_rect = r
+        end
+    end
+    local header_text = drawn_exact("便名")
+    check("airport table header clearance",
+        header_rect ~= nil and header_text ~= nil
+        and header_text.y - header_rect.y >= 4
+        and (header_rect.y + header_rect.h - 2)
+            - (header_text.y + header_text.size) >= 4
+        and text_seen("ANA123").y
+            > header_rect.y + header_rect.h,
+        tostring(header_rect and header_rect.y) .. "/"
+            .. tostring(header_rect and header_rect.h) .. "/"
+            .. tostring(header_text and header_text.y))
     -- 表に省略記号（文字化けの原因）を使わない。
     local ellipsis_found = false
     for _, d in ipairs(drawn_texts) do
@@ -1658,7 +1682,7 @@ do
     -- ゲート列は黒、ゼブラストライプ（行高の薄灰塗り）は無い。
     local zebra = false
     for _, r in ipairs(arr_bb.rect_list) do
-        if r.color == 12 and r.h >= 48 then zebra = true end
+        if r.color == 12 and r.h == 48 then zebra = true end
     end
     check("airport gate black no zebra",
         text_seen("T1 / G9 / B2").fgcolor == 0
@@ -1901,6 +1925,59 @@ do
             <= 1000 - 20
         and text_seen("1 / ") ~= nil,
         pager_button and pager_button.rect.y)
+    -- 実効時刻順：現在−10分を基準に、直前10分以内と未来の便が
+    -- 先頭、10分より前の便は末尾。設定ONでは過去便が消える。
+    local function timed_flight(iata, offset_s)
+        return {
+            flight_iata = iata, dep_iata = "KIX",
+            arr_iata = "HND", other_iata = "HND",
+            dep_terminal = "1", dep_gate = "6",
+            dep_time = os.date("%Y-%m-%d %H:%M",
+                os.time() + offset_s),
+            delay_min = 0, status = "scheduled",
+            status_ja = "予定",
+        }
+    end
+    frame.airport_cache["KIX"].dep.flights = {
+        timed_flight("PAST30", -1800),
+        timed_flight("FUTURE", 1800),
+        timed_flight("PAST5", -300),
+    }
+    frame.airport_direction = "dep"
+    frame.airport_page = 1
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport effective order cutoff grouping",
+        text_seen("PAST5") ~= nil
+        and text_seen("FUTURE") ~= nil
+        and text_seen("PAST30") ~= nil
+        and text_seen("PAST5").y < text_seen("FUTURE").y
+        and text_seen("FUTURE").y < text_seen("PAST30").y)
+    local function hide_row()
+        for _, row in ipairs(frame:_settings_rows()) do
+            if row.label and row.label:find(
+                    "10分以上前の過去便を非表示", 1, true) then
+                return row
+            end
+        end
+    end
+    check("settings hide past default off",
+        hide_row() ~= nil and hide_row().value == "OFF"
+        and not frame:_airport_hide_past())
+    hide_row().action()
+    check("settings hide past on",
+        hide_row().value == "ON"
+        and frame:_airport_hide_past())
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport past flights hidden when setting on",
+        text_seen("PAST30") == nil
+        and text_seen("PAST5") ~= nil
+        and text_seen("FUTURE") ~= nil
+        and text_seen("PAST5").y < text_seen("FUTURE").y)
+    hide_row().action()
+    check("settings hide past back off",
+        hide_row().value == "OFF")
     os.remove(key_path)
     frame:_on_tab("radar")
 end
@@ -2222,7 +2299,7 @@ do
         end
     end
     for _, r in ipairs(dark_airport_bb.rect_list) do
-        if r.h == 42 and r.w > 1000 and r.color == 4 then
+        if r.h == 54 and r.w > 1000 and r.color == 4 then
             dark_header_bg = true
         end
     end

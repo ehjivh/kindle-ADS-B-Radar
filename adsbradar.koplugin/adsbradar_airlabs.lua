@@ -99,6 +99,192 @@ local function number_or_nil(v)
     return n
 end
 
+--------------------------------------------------------------------------
+-- 実効時刻（日跨ぎ対応の並べ替え用タイムスタンプ）
+--
+-- 実績→推定・変更後→定刻の優先順位で、日付を含むUnix秒を
+-- 算出する。「HH:MM」文字列比較では深夜0時をまたぐ便の順序が
+-- 逆転するため使わない。*_utc項目があればそれをUTCとして
+-- 優先し、無ければ現地時刻項目を端末のタイムゾーンで解釈する。
+-- os.timeのタイムゾーン依存を避けるため、暦日からUnix秒への
+-- 変換は算術だけで行う（Lua 5.1互換）。
+--------------------------------------------------------------------------
+
+-- 暦日（グレゴリオ暦）から1970-01-01までの日数。
+local function days_from_civil(y, m, d)
+    if m <= 2 then y = y - 1 end
+    local era = math.floor(y / 400)
+    local yoe = y - era * 400
+    local mp = (m + 9) % 12
+    local doy = math.floor((153 * mp + 2) / 5) + d - 1
+    local doe = yoe * 365 + math.floor(yoe / 4)
+        - math.floor(yoe / 100) + doy
+    return era * 146097 + doe - 719468
+end
+
+local function epoch_from_fields(y, mo, d, h, mi, s)
+    return days_from_civil(y, mo, d) * 86400
+        + h * 3600 + mi * 60 + (s or 0)
+end
+
+local DAYS_IN_MONTH = {
+    31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+}
+
+-- "2026-12-19 23:55"／"2026-12-19T23:55:00"をUTCの日時として
+-- Unix秒へ変換する。解釈できない場合はnilを返す。
+function AirLabs.epoch_utc(s)
+    if type(s) ~= "string" then return nil end
+    local y, mo, d, h, mi, sec = s:match(
+        "^(%d%d%d%d)-(%d%d)-(%d%d)[ T](%d%d):(%d%d):?(%d?%d?)")
+    if not y then return nil end
+    y, mo, d = tonumber(y), tonumber(mo), tonumber(d)
+    h, mi = tonumber(h), tonumber(mi)
+    sec = tonumber(sec) or 0
+    if mo < 1 or mo > 12 or h > 23 or mi > 59 or sec > 59 then
+        return nil
+    end
+    local dim = DAYS_IN_MONTH[mo]
+    if mo == 2 and (y % 4 == 0
+            and (y % 100 ~= 0 or y % 400 == 0)) then
+        dim = 29
+    end
+    if d < 1 or d > dim then return nil end
+    return epoch_from_fields(y, mo, d, h, mi, sec)
+end
+
+-- 端末ローカル時刻のUTCからのずれ（秒）。現在時刻のローカル
+-- 表現とUTC表現の差から求めるため、端末設定に追随する。
+-- 求められない環境では日本標準時（UTC+9）を仮定する。
+local cached_utc_offset = nil
+function AirLabs.local_utc_offset(now)
+    if cached_utc_offset ~= nil and now == nil then
+        return cached_utc_offset
+    end
+    now = now or os.time()
+    local lt = os.date("*t", now)
+    local ut = os.date("!*t", now)
+    local offset
+    if lt and ut then
+        offset = epoch_from_fields(lt.year, lt.month, lt.day,
+                lt.hour, lt.min, lt.sec)
+            - epoch_from_fields(ut.year, ut.month, ut.day,
+                ut.hour, ut.min, ut.sec)
+    else
+        offset = 9 * 3600
+    end
+    if now ~= nil then cached_utc_offset = offset end
+    return offset
+end
+
+-- 便の実効時刻（Unix秒）と採用した段階
+-- （"actual"／"estimated"／"scheduled"）を返す。
+-- 段階ごとに*_utc項目を優先し、無ければ現地時刻項目を
+-- utc_offset（省略時は端末のずれ）で解釈する。
+-- どの時刻も解釈できなければnilを返す。
+function AirLabs.effective_time(flight, direction, utc_offset)
+    if type(flight) ~= "table" then return nil end
+    local prefix = direction == "arr" and "arr" or "dep"
+    local stages = {
+        { kind = "actual", field = prefix .. "_actual" },
+        { kind = "estimated", field = prefix .. "_estimated" },
+        { kind = "scheduled", field = prefix .. "_time" },
+    }
+    for _, stage in ipairs(stages) do
+        local epoch = AirLabs.epoch_utc(
+            flight[stage.field .. "_utc"])
+        if epoch then return epoch, stage.kind end
+        epoch = AirLabs.epoch_utc(flight[stage.field])
+        if epoch then
+            local offset = utc_offset
+            if offset == nil then
+                offset = AirLabs.local_utc_offset()
+            end
+            return epoch - offset, stage.kind
+        end
+    end
+    return nil
+end
+
+-- 実効時刻の昇順に並べ替える（時刻不明は末尾、同時刻は便名順）。
+local function sort_by_effective(flights, direction)
+    local decorated = {}
+    for i, flight in ipairs(flights) do
+        decorated[i] = {
+            flight = flight,
+            effective = AirLabs.effective_time(flight, direction),
+        }
+    end
+    table.sort(decorated, function(a, b)
+        if a.effective == nil or b.effective == nil then
+            if a.effective ~= b.effective then
+                return a.effective ~= nil
+            end
+        elseif a.effective ~= b.effective then
+            return a.effective < b.effective
+        end
+        return (a.flight.flight_iata or "")
+            < (b.flight.flight_iata or "")
+    end)
+    for i, entry in ipairs(decorated) do
+        flights[i] = entry.flight
+    end
+    return flights
+end
+
+-- 発着表の表示順を決める。基準時刻cutoff＝現在時刻の10分前と
+-- し、実効時刻がcutoff以降の便（直前10分以内と未来の便）を
+-- 先頭グループとして実効時刻の昇順に並べ、cutoffより前の便は
+-- 末尾グループとして同じく昇順に並べる。hide_pastが真の場合は
+-- 末尾グループを表示しない。時刻不明の便は最後に置く
+-- （非表示設定でも落とさない）。集約後の代表便の実効時刻で
+-- 判定するため、集約済み一覧へそのまま適用できる。
+-- 元の一覧は変更せず、新しい一覧を返す。
+function AirLabs.order_flights(flights, direction, now,
+        hide_past, utc_offset)
+    local cutoff = (now or os.time()) - 600
+    local decorated = {}
+    for _, flight in ipairs(flights or {}) do
+        local effective = AirLabs.effective_time(
+            flight, direction, utc_offset)
+        if not (hide_past and effective
+                and effective < cutoff) then
+            local group
+            if effective == nil then
+                group = 2
+            elseif effective >= cutoff then
+                group = 0
+            else
+                group = 1
+            end
+            decorated[#decorated + 1] = {
+                flight = flight,
+                effective = effective,
+                group = group,
+            }
+        end
+    end
+    table.sort(decorated, function(a, b)
+        if a.group ~= b.group then
+            return a.group < b.group
+        end
+        if a.effective == nil or b.effective == nil then
+            if a.effective ~= b.effective then
+                return a.effective ~= nil
+            end
+        elseif a.effective ~= b.effective then
+            return a.effective < b.effective
+        end
+        return (a.flight.flight_iata or "")
+            < (b.flight.flight_iata or "")
+    end)
+    local out = {}
+    for i, entry in ipairs(decorated) do
+        out[i] = entry.flight
+    end
+    return out
+end
+
 -- 便1件を正規化する。directionに応じた遅延分数と並べ替え用
 -- 時刻を付ける。便名も相手空港も無い行は落とす。
 local function normalize_flight(raw, direction)
@@ -115,8 +301,11 @@ local function normalize_flight(raw, direction)
         dep_terminal = trim(raw.dep_terminal),
         dep_gate = trim(raw.dep_gate),
         dep_time = trim(raw.dep_time),
+        dep_time_utc = trim(raw.dep_time_utc),
         dep_estimated = trim(raw.dep_estimated),
+        dep_estimated_utc = trim(raw.dep_estimated_utc),
         dep_actual = trim(raw.dep_actual),
+        dep_actual_utc = trim(raw.dep_actual_utc),
         dep_delayed = number_or_nil(raw.dep_delayed),
         arr_iata = trim(raw.arr_iata),
         arr_icao = trim(raw.arr_icao),
@@ -124,8 +313,11 @@ local function normalize_flight(raw, direction)
         arr_gate = trim(raw.arr_gate),
         arr_baggage = trim(raw.arr_baggage),
         arr_time = trim(raw.arr_time),
+        arr_time_utc = trim(raw.arr_time_utc),
         arr_estimated = trim(raw.arr_estimated),
+        arr_estimated_utc = trim(raw.arr_estimated_utc),
         arr_actual = trim(raw.arr_actual),
+        arr_actual_utc = trim(raw.arr_actual_utc),
         arr_delayed = number_or_nil(raw.arr_delayed),
         status = trim(raw.status),
         duration = number_or_nil(raw.duration),
@@ -151,8 +343,6 @@ local function normalize_flight(raw, direction)
         and flight.arr_delayed or flight.dep_delayed
     if delay == nil then delay = flight.delayed end
     flight.delay_min = delay
-    -- 並べ替えは対象方向の予定時刻順。欠けた場合は推定・実績、
-    -- それも無ければ末尾へ回す。時刻文字列は辞書式で比較できる。
     local scheduled = direction == "arr"
         and flight.arr_time or flight.dep_time
     local estimated = direction == "arr"
@@ -162,10 +352,14 @@ local function normalize_flight(raw, direction)
     flight.scheduled_time = scheduled
     flight.changed_time = actual or estimated
     flight.sort_key = scheduled or "9999-99-99 99:99"
+    -- 実効時刻（実績→推定→定刻、日付を含むUnix秒）。
+    -- 表示順の判定はorder_flightsで現在時刻を基準に改めて行う。
+    flight.effective_time, flight.effective_kind =
+        AirLabs.effective_time(flight, direction)
     return flight
 end
 
--- デコード済み応答を解析する。成功時は便の一覧（予定時刻順）、
+-- デコード済み応答を解析する。成功時は便の一覧（実効時刻順）、
 -- 失敗時はnilと理由を返す。エラー応答は {"error": {...}} で、
 -- messageやcodeが入る場合がある。
 function AirLabs.parse(decoded, direction)
@@ -188,15 +382,10 @@ function AirLabs.parse(decoded, direction)
             flights[#flights + 1] = flight
         end
     end
-    -- 定刻（予定時刻）の昇順。定刻が無い便は末尾へ回し、
-    -- 同時刻は便名で安定させる。
-    table.sort(flights, function(a, b)
-        if a.sort_key ~= b.sort_key then
-            return a.sort_key < b.sort_key
-        end
-        return (a.flight_iata or "") < (b.flight_iata or "")
-    end)
-    return flights
+    -- 実効時刻（実績→推定→定刻）の昇順。時刻不明の便は
+    -- 末尾へ回し、同時刻は便名で安定させる。現在時刻を基準と
+    -- した過去便の後回しは、表示時にorder_flightsで行う。
+    return sort_by_effective(flights, direction)
 end
 
 -- "2026-12-19 18:30" や "...T18:30:00" から "18:30" を取り出す。
@@ -360,13 +549,9 @@ function AirLabs.aggregate_codeshares(flights, direction)
         merged.codeshare_count = #cs_list
         out[#out + 1] = merged
     end
-    table.sort(out, function(a, b)
-        if a.sort_key ~= b.sort_key then
-            return a.sort_key < b.sort_key
-        end
-        return (a.flight_iata or "") < (b.flight_iata or "")
-    end)
-    return out
+    -- 代表（運航）便の実効時刻順。現在時刻基準の並べ替えは
+    -- 表示時にorder_flightsで改めて行う。
+    return sort_by_effective(out, direction)
 end
 
 -- 便名列の表示。集約時は「JQ16 (+他3便)」、集約OFFで

@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.2（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.3（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.2.2"
+local VERSION = "1.2.3"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -156,6 +156,7 @@ local DEFAULTS = {
     airport_iata = "KIX", -- 空港タブの選択空港
     airport_api_enabled = true, -- AirLabs API利用（OFFで近傍推定）
     airport_codeshare_aggregate = true, -- コードシェア便の集約
+    airport_hide_past = false, -- 10分以上前の過去便を非表示
     airport_auto_refresh = false, -- 空港タブ表示中の自動更新
 }
 
@@ -3825,6 +3826,12 @@ function Frame:_airport_codeshare_aggregate()
         ~= false
 end
 
+-- 実効時刻が現在時刻の10分前より前の便を非表示にするか
+-- どうか（既定OFF。OFFでは一覧の末尾へ回して表示する）。
+function Frame:_airport_hide_past()
+    return self.settings:get("airport_hide_past") == true
+end
+
 function Frame:_airport_iata()
     return AirLabs.normalize_iata(
         self.settings:get("airport_iata")) or "KIX"
@@ -4560,7 +4567,16 @@ function Frame:_paint_airport(bb, L)
         col_x = col_x + col.w
     end
     local cell_pad = math.floor(12 * scale)
-    local header_h = math.floor(42 * scale)
+    -- タイトル行は、文字の実寸に対して上下へ十分な余白を
+    -- 取れる高さにする（実機で文字下端が直下の区切り線と
+    -- 重なったため）。最低でも54px相当とし、文字高＋12px
+    -- 相当を下回らない。行数はこの高さから逆算するため、
+    -- ページ送り・注意書きとは重ならない。
+    local header_size = math.floor(17 * scale)
+    local header_text_h = text_dimen("時刻", header_size,
+        true).h
+    local header_h = math.max(math.floor(54 * scale),
+        header_text_h + math.floor(12 * scale))
     local row_h = math.floor(48 * scale)
     local table_top = y
     local rows_top = table_top + header_h
@@ -4597,6 +4613,15 @@ function Frame:_paint_airport(bb, L)
     else
         items = cached.nearby
             and cached.nearby[self.airport_direction] or {}
+    end
+    if items and mode == "airlabs" then
+        -- 現在時刻の10分前を基準に、直前10分以内と未来の便を
+        -- 実効時刻順で先頭へ、10分より前の便を末尾へ回す
+        -- （設定ONでは過去便を非表示）。集約済みの場合は
+        -- 代表便の実効時刻で判定される。
+        items = AirLabs.order_flights(items,
+            self.airport_direction, os.time(),
+            self:_airport_hide_past())
     end
     if items and #items == 0 then
         message = mode == "airlabs"
@@ -4635,12 +4660,16 @@ function Frame:_paint_airport(bb, L)
     end
     bb:paintRect(table_x + table_w - 1, table_top, 1,
         table_h, GRAY)
-    local header_size = math.floor(17 * scale)
     for _, col in ipairs(columns) do
-        -- タイトル文字は行の中で少し上へ寄せる。
+        -- タイトル文字は上下の枠線・区切り線から余白を空けて
+        -- 垂直方向の中央に置く（文字実寸から座標を求める）。
+        local label_h = text_dimen(col.label, header_size,
+            true).h
+        local label_y = table_top
+            + math.floor((header_h - label_h) / 2)
         draw_cell(bb, col.label, col.x + cell_pad,
-            table_top + math.floor(4 * scale),
-            col.w - 2 * cell_pad, header_size, true, BLACK)
+            label_y, col.w - 2 * cell_pad,
+            header_size, true, BLACK)
     end
 
     if message then
@@ -5289,6 +5318,13 @@ function Frame:_settings_rows()
                 not self:_airport_codeshare_aggregate())
             UIManager:setDirty(self, "full")
         end)
+    row("　　10分以上前の過去便を非表示",
+        self:_airport_hide_past() and "ON" or "OFF",
+        function()
+            st:set("airport_hide_past",
+                not self:_airport_hide_past())
+            UIManager:setDirty(self, "full")
+        end)
     row("　空港発着の自動更新（10分ごと）",
         st:get("airport_auto_refresh") and "ON" or "OFF",
         function()
@@ -5339,7 +5375,9 @@ function Frame:_settings_rows()
             self.cache_page = 1
             UIManager:setDirty(self, "full")
         end)
-    section("情報", true)
+    -- 「情報」の章はキャッシュ合計の直後、同一ページへ続ける
+    -- （ページを跨がない。収まらない場合は描画側で行高を詰める）。
+    section("情報")
     row("　アップデートを確認", "v" .. VERSION, function()
         self:_check_update()
     end)
@@ -5354,35 +5392,74 @@ function Frame:_paint_settings(bb, L)
     local y0 = self:_header(bb, L, "設定")
     y0 = self:_paint_notice(bb, L, y0)
     local scale = L.scale
-    local row_h = math.floor(60 * scale)
     local rows = self:_settings_rows()
-    local per_page = math.max(1, math.floor(
-        (L.content_h - y0 - math.floor(90 * scale)) / row_h))
-    -- ページ分割：取得・電源と情報の章は新しいページから始める。
-    local pages_list = { {} }
+    -- ページ分割：取得・電源の章は新しいページから始める。
+    -- 「情報」の章はキャッシュ合計の直後・同一ページへ続ける
+    -- ため改ページせず、行数が多いページは行高と文字を詰めて
+    -- 同一ページに収める（切り詰めや重なりはしない）。
+    -- ページ送りの上端から余白を空けた範囲へ収める。
+    local avail_h = L.content_h
+        - math.floor(64 * scale) - math.floor(16 * scale)
+        - math.floor(12 * scale) - y0
+    local max_row_h = math.floor(60 * scale)
+    local min_row_h = math.floor(40 * scale)
+    -- まず改ページ指定だけで章のまとまりへ分ける。
+    local segments = { {} }
     for _, row in ipairs(rows) do
-        local cur = pages_list[#pages_list]
-        if (row.page_break_before and #cur > 0)
-                or #cur >= per_page then
-            pages_list[#pages_list + 1] = {}
-            cur = pages_list[#pages_list]
+        local cur = segments[#segments]
+        if row.page_break_before and #cur > 0 then
+            segments[#segments + 1] = {}
+            cur = segments[#segments]
         end
         cur[#cur + 1] = row
+    end
+    -- まとまりが最小行高でも収まらない場合だけ分割する
+    -- （小さい画面向けの退避。通常のPW3横置きでは分割しない）。
+    local pages_list = {}
+    for _, segment in ipairs(segments) do
+        local per_page = math.max(1,
+            math.floor(avail_h / min_row_h))
+        if #segment <= per_page then
+            pages_list[#pages_list + 1] = segment
+        else
+            local page = {}
+            for _, row in ipairs(segment) do
+                if #page >= per_page then
+                    pages_list[#pages_list + 1] = page
+                    page = {}
+                end
+                page[#page + 1] = row
+            end
+            if #page > 0 then
+                pages_list[#pages_list + 1] = page
+            end
+        end
     end
     local pages = #pages_list
     self.settings_page = self.settings_page or 1
     if self.settings_page > pages then
         self.settings_page = pages
     end
+    local page_rows = pages_list[self.settings_page]
+    -- 行高はページの行数から決める（通常60px相当、多い
+    -- ページでは詰める）。文字も行高に応じて小さくし、
+    -- 下線と重ならないようにする。
+    local row_h = math.min(max_row_h,
+        math.floor(avail_h / math.max(1, #page_rows)))
+    local compact = row_h < math.floor(54 * scale)
+    local text_size = math.floor(
+        (compact and 16 or 19) * scale)
+    local section_size = math.floor(
+        (compact and 15 or 18) * scale)
+    local text_dy = math.floor((compact and 4 or 6) * scale)
     local y = y0
-    local text_size = math.floor(19 * scale)
-    for _, row in ipairs(pages_list[self.settings_page]) do
+    for _, row in ipairs(page_rows) do
         -- 箱で囲わず下線のみ。文字は下線より十分上に置く。
-        local underline_y = y + row_h - math.floor(8 * scale)
+        local underline_y = y + row_h
+            - math.floor((compact and 6 or 8) * scale)
         if row.section then
             draw_text(bb, row.section, L.margin,
-                y + math.floor(6 * scale),
-                math.floor(18 * scale), true, DARK_GRAY)
+                y + text_dy, section_size, true, DARK_GRAY)
             bb:paintRect(L.margin, underline_y,
                 L.w - 2 * L.margin, 2, GRAY)
         else
@@ -5395,15 +5472,14 @@ function Frame:_paint_settings(bb, L)
             end
             draw_fit(bb, row.label,
                 L.margin + math.floor(16 * scale),
-                y + math.floor(6 * scale),
+                y + text_dy,
                 math.floor((L.w - 2 * L.margin) * 0.62),
                 text_size, false, BLACK)
             local value = row.value or ""
             local vd = text_dimen(value, text_size, true)
             draw_text(bb, value,
                 L.w - L.margin - math.floor(16 * scale) - vd.w,
-                y + math.floor(6 * scale),
-                text_size, true, BLACK)
+                y + text_dy, text_size, true, BLACK)
             bb:paintRect(L.margin, underline_y,
                 L.w - 2 * L.margin, 1, LIGHT_GRAY)
         end
