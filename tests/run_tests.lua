@@ -292,7 +292,8 @@ do
     check("label ground",
         Adsb.label_text(gnd, "ftkt") == "x GND")
 
-    -- ラベル優先順位：選択中＞近距離＞低高度。衝突は落とす。
+    -- ラベル優先順位：選択中＞近距離＞低高度。衝突する
+    -- 低優先ラベルは落とさず、空き位置へオフセットする。
     local items = {
         { ac = { hex = "a", callsign = "A", dist_km = 40,
                  alt_ft = 30000 }, x = 100, y = 100 },
@@ -301,7 +302,7 @@ do
         { ac = { hex = "c", callsign = "C", dist_km = 5,
                  alt_ft = 10000 }, x = 700, y = 100 },
         { ac = { hex = "d", callsign = "D", dist_km = 6,
-                 alt_ft = 10000 }, x = 405, y = 100 },
+                 alt_ft = 10000, gs_kt = 250 }, x = 405, y = 100 },
     }
     local function measure(text) return #text * 10, 20 end
     local chosen = Adsb.select_labels(items, 2, nil, "ftkt", measure)
@@ -309,9 +310,52 @@ do
         and not chosen[1] and not chosen[4])
     chosen = Adsb.select_labels(items, 2, "a", "ftkt", measure)
     check("labels selected first", chosen[1] and chosen[3])
-    chosen = Adsb.select_labels(items, 20, nil, "ftkt", measure)
-    check("labels collision dropped", chosen[2] and not chosen[4],
-        "d overlaps b")
+    local rects
+    chosen, rects = Adsb.select_labels(items, 20, nil, "ftkt",
+        measure)
+    check("labels collision offset not dropped",
+        chosen[2] and chosen[4]
+        and rects[4].leader == true
+        and rects[2].leader == false,
+        "d offsets from b")
+    -- オフセット後も矩形同士は重ならず、3段の内容は保たれる。
+    local overlap = rects[2].x < rects[4].x + rects[4].w
+        and rects[4].x < rects[2].x + rects[2].w
+        and rects[2].y < rects[4].y + rects[4].h
+        and rects[4].y < rects[2].y + rects[2].h
+    check("labels offset rects disjoint", not overlap)
+    check("labels keep three lines",
+        #rects[4].lines == 3 and rects[4].lines[1] == "D")
+    -- 引き出し線の接続点はラベル矩形の辺上にある。
+    check("leader anchor on rect edge",
+        rects[4].anchor_x >= rects[4].x
+        and rects[4].anchor_x <= rects[4].x + rects[4].w
+        and rects[4].anchor_y >= rects[4].y
+        and rects[4].anchor_y <= rects[4].y + rects[4].h)
+    -- 衝突しないラベルは既定位置のままで引き出し線を持たない。
+    check("non-colliding label stays",
+        rects[3].leader == false
+        and rects[3].x == items[3].x + 14)
+    -- boundsの外へは配置しない。狭いboundsでは入る分だけ付く。
+    local bchosen, brects = Adsb.place_labels(items, 20, nil,
+        "ftkt", measure, { x = 390, y = 80, w = 80, h = 60 })
+    local inside = true
+    for _, rect in pairs(brects) do
+        if rect.x < 390 or rect.y < 80
+                or rect.x + rect.w > 470
+                or rect.y + rect.h > 140 then
+            inside = false
+        end
+    end
+    check("labels respect bounds", inside and bchosen[2])
+    -- レンジ数値は北東45度の軸上にある。
+    local lx, ly = Adsb.ring_label_point(500, 500, 200)
+    check("ring label on NE axis",
+        lx > 500 and ly < 500
+        and math.abs((lx - 500) - (500 - ly)) <= 1
+        and math.abs(math.sqrt((lx - 500) ^ 2
+            + (500 - ly) ^ 2) - 200) <= 1,
+        lx .. "," .. ly)
 
     check("backoff", Adsb.backoff_delay(20, 0) == 20
         and Adsb.backoff_delay(20, 1) == 40

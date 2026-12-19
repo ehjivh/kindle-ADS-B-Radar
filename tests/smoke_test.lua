@@ -692,6 +692,96 @@ check("label line spacing wide enough",
     and label_ys["5000ft"] - label_ys["TEST1"] <= 21,
     label_ys["5000ft"] and label_ys["TEST1"]
         and (label_ys["5000ft"] - label_ys["TEST1"]))
+-- レーダーUI改修（v1.2.2）：北表示は外周リングの外側余白、
+-- レンジ数値は北東軸、アクティブなレンジボタンは黒塗り反転、
+-- クレジットはタブとの間に余白を持つ。
+do
+    local north = drawn_exact("N")
+    check("north outside ring in margin",
+        north ~= nil and north.y > 86
+        and north.y + north.size < 140
+        and north.x > 500 and north.x < 600,
+        north and (north.x .. "," .. north.y))
+    local ring_label = drawn_exact("15")
+    check("range labels on NE axis",
+        ring_label ~= nil and ring_label.x > 544
+        and ring_label.y < 560,
+        ring_label and (ring_label.x .. "," .. ring_label.y))
+    local active_fill, active_text = false, false
+    for _, r in ipairs(radar_bb.rect_list) do
+        if r.color == 0 and r.w == 156 and r.h == 64
+                and r.x == 1276 and r.y == 152 then
+            active_fill = true
+        end
+    end
+    for _, d in ipairs(drawn_texts) do
+        if d.text == "30 km" and d.fgcolor == 15 then
+            active_text = true
+        end
+    end
+    check("active range button inverted",
+        active_fill and active_text)
+    check("credits padding above tabs",
+        credit ~= nil and 1000 - (credit.y + credit.size) >= 24,
+        credit and credit.y)
+    -- 選択中ブロック：見出しとラベル付き行。
+    frame.aircraft[1].type_code = "B789"
+    frame.aircraft[1].baro_rate_fpm = -768
+    frame.selected_hex = "abc123"
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("selected block header and rows",
+        drawn_exact("TEST1  B789") ~= nil
+        and drawn_exact("距離・方位") ~= nil
+        and drawn_exact("高度・昇降率") ~= nil
+        and drawn_exact("速度・針路") ~= nil
+        and drawn_exact("ICAO") ~= nil
+        and drawn_exact("abc123") ~= nil
+        and drawn_exact("もう一度タップで便詳細") ~= nil)
+    -- 選択記号は二重円で、非選択より多くの黒矩形を描く。
+    local L = frame:_layout()
+    local sel_bb, plain_bb = make_bb(), make_bb()
+    frame:_paint_aircraft_symbol(sel_bb, L, {
+        ac = frame.aircraft[1], x = 400, y = 400 })
+    frame.selected_hex = nil
+    frame:_paint_aircraft_symbol(plain_bb, L, {
+        ac = frame.aircraft[1], x = 400, y = 400 })
+    check("selected marker emphasized",
+        sel_bb.rects > plain_bb.rects,
+        sel_bb.rects .. " vs " .. plain_bb.rects)
+    -- 近接した2機のラベルは両方残り、片方だけオフセットして
+    -- 引き出し線を持つ。3段の内容は省略されない。
+    frame.aircraft = {
+        { hex = "aaa111", callsign = "AAA111", lat = 35.0,
+          lon = 139.0, x_km = 10, y_km = 10, alt_ft = 5000,
+          gs_kt = 250, dist_km = 14, freshness = "fresh",
+          ground = false, track_deg = 90 },
+        { hex = "bbb222", callsign = "BBB222", lat = 35.0,
+          lon = 139.0, x_km = 10.6, y_km = 10, alt_ft = 6000,
+          gs_kt = 260, dist_km = 15, freshness = "fresh",
+          ground = false, track_deg = 90 },
+    }
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local leaders, placed = 0, 0
+    for _, rect in pairs(frame.label_rects or {}) do
+        placed = placed + 1
+        if rect.leader then leaders = leaders + 1 end
+    end
+    check("colliding labels offset with leader",
+        placed == 2 and leaders == 1,
+        placed .. " placed, " .. leaders .. " leaders")
+    check("both three-line labels drawn",
+        drawn_exact("AAA111") ~= nil
+        and drawn_exact("BBB222") ~= nil
+        and drawn_exact("5000ft") ~= nil
+        and drawn_exact("6000ft") ~= nil
+        and drawn_exact("250kt") ~= nil
+        and drawn_exact("260kt") ~= nil)
+    frame.aircraft = { frame.aircraft[1] }
+    frame.aircraft[1].hex = "abc123"
+    frame.aircraft[1].callsign = "TEST1"
+end
 -- 一時通知は期限切れで消え、破損警告は戻ること。
 frame:_set_notice("一時通知テスト")
 check("transient notice set", frame.notice == "一時通知テスト")
@@ -2070,6 +2160,34 @@ do
         if d.text == "今すぐ取得" then has_old = true end
     end
     check("dark radar text white", has_white_text)
+    -- ダークモードの機体ラベルは白文字・黒縁取りであり、
+    -- 衝突時は引き出し線付きでオフセットする。
+    frame.aircraft = {
+        { hex = "aaa111", callsign = "AAA111", lat = 35.0,
+          lon = 139.0, x_km = 10, y_km = 10, alt_ft = 5000,
+          gs_kt = 250, dist_km = 14, freshness = "fresh",
+          ground = false, track_deg = 90 },
+        { hex = "bbb222", callsign = "BBB222", lat = 35.0,
+          lon = 139.0, x_km = 10.6, y_km = 10, alt_ft = 6000,
+          gs_kt = 260, dist_km = 15, freshness = "fresh",
+          ground = false, track_deg = 90 },
+    }
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local dark_leader, dark_halo, dark_label = false, false, false
+    for _, rect in pairs(frame.label_rects or {}) do
+        if rect.leader then dark_leader = true end
+    end
+    for _, d in ipairs(drawn_texts) do
+        if d.text == "AAA111" and d.fgcolor == 0 then
+            dark_halo = true
+        end
+        if d.text == "AAA111" and d.fgcolor == 15 then
+            dark_label = true
+        end
+    end
+    check("dark label halo and leader",
+        dark_leader and dark_halo and dark_label)
     check("fetch button renamed to update",
         has_update and not has_old)
     local coast_white, water_dark = false, false

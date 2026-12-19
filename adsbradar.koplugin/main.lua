@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.1（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.2（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.2.1"
+local VERSION = "1.2.2"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -792,8 +792,12 @@ function Frame:_layout()
     local header_h = math.floor(96 * scale)
     local bar_h = math.floor(72 * scale)
     local panel_w = math.floor(360 * scale)
+    -- 北表示「N」を外周リングの外側余白へ置くため、円盤は
+    -- 上下に余白を残して少し小さくし、中心を下へ寄せる。
+    -- 背景キャッシュのキーはサイズを含むため、旧サイズの
+    -- 背景は自動で作り直される（地図の階調自体は不変）。
     local radar_size = math.min(w - panel_w, h - header_h - bar_h)
-        - math.floor(24 * scale)
+        - math.floor(64 * scale)
     return {
         w = w, h = h, scale = scale,
         header_h = header_h, bar_h = bar_h,
@@ -802,7 +806,8 @@ function Frame:_layout()
         panel_w = panel_w,
         radar_cx = math.floor((w - panel_w) / 2),
         radar_cy = header_h
-            + math.floor((h - header_h - bar_h) / 2),
+            + math.floor((h - header_h - bar_h) / 2)
+            + math.floor(12 * scale),
         radar_r = math.floor(radar_size / 2),
     }
 end
@@ -2686,21 +2691,9 @@ function Frame:_paint_radar(bb, L)
     -- ヘッダー：プロファイル名（タップでセレクタ）、座標、状態。
     -- 実機ではフォントサイズがDPI換算で約1.7倍に描かれるため、
     -- サイズは控えめにし、文字と区切り線を離す（2026-12-19実機確認）。
-    local name_size = math.floor(24 * scale)
-    local name_text = fit_text(profile.name, name_size, true,
-        L.w - L.panel_w - 2 * L.margin)
-    local name_dimen = draw_text(bb, name_text, L.margin,
-        math.floor(8 * scale), name_size, true, BLACK)
-    self:_add_button({
-        x = L.margin, y = 0,
-        w = name_dimen.w + math.floor(24 * scale),
-        h = L.header_h,
-    }, function()
-        self.screen_id = "selector"
-        UIManager:setDirty(self, "full")
-    end)
     -- 座標・レンジ・機体数は表示しない（2026-12-19実機確認）。
     -- 右上：取得情報＋電池アイコン＋パーセントを横並びにする。
+    -- プロファイル名はこの右上ブロックと重ならない幅へ収める。
     local status = self:_fetch_status_text()
     local status_size = math.floor(17 * scale)
     local status_dimen = text_dimen(status, status_size, false)
@@ -2715,6 +2708,19 @@ function Frame:_paint_radar(bb, L)
             + batt_dimen.w) or 0)
     local hx = L.w - L.margin - total_w
     local hy = math.floor(12 * scale)
+    local name_size = math.floor(24 * scale)
+    local name_text = fit_text(profile.name, name_size, true,
+        hx - L.margin - math.floor(24 * scale))
+    local name_dimen = draw_text(bb, name_text, L.margin,
+        math.floor(8 * scale), name_size, true, BLACK)
+    self:_add_button({
+        x = L.margin, y = 0,
+        w = name_dimen.w + math.floor(24 * scale),
+        h = L.header_h,
+    }, function()
+        self.screen_id = "selector"
+        UIManager:setDirty(self, "full")
+    end)
     draw_text(bb, status, hx, hy, status_size, false,
         self.fetch_state == "failed" and BLACK or DARK_GRAY)
     if capacity then
@@ -2734,13 +2740,21 @@ function Frame:_paint_radar(bb, L)
         self:_paint_background(bb, L)
     end
     -- 4分の1刻みの距離リングと、30度ごとの方位目盛り。
+    -- リングは3段ラベルの可読性を妨げない細線とし（内側1px、
+    -- 外周2px）、レンジ数値は北東45度の同一方位軸上に揃える。
+    -- 地図レイヤーの階調は変更しない。
     for i = 1, 4 do
-        draw_circle(bb, cx, cy, math.floor(r * i / 4),
-            i == 4 and 3 or 2, i == 4 and BLACK or GRAY)
-        draw_text(bb, tostring(math.floor(self.range_km * i / 4)),
-            cx + math.floor(6 * scale),
-            cy - math.floor(r * i / 4) - math.floor(26 * scale),
-            math.floor(20 * scale), false, DARK_GRAY)
+        local rr = math.floor(r * i / 4)
+        draw_circle(bb, cx, cy, rr,
+            i == 4 and 2 or 1, i == 4 and BLACK or GRAY)
+        local label = tostring(math.floor(self.range_km * i / 4))
+        local label_size = math.floor(17 * scale)
+        local lx, ly = Adsb.ring_label_point(cx, cy, rr)
+        local ld = text_dimen(label, label_size, false)
+        draw_text_halo(bb, label,
+            lx - math.floor(ld.w / 2) + math.floor(8 * scale),
+            ly - math.floor(ld.h / 2) - math.floor(8 * scale),
+            label_size, false, DARK_GRAY, false)
     end
     for deg = 0, 330, 30 do
         local a = math.rad(deg)
@@ -2751,11 +2765,14 @@ function Frame:_paint_radar(bb, L)
             math.floor(cy - inner * math.cos(a)),
             math.floor(cx + r * math.sin(a)),
             math.floor(cy - r * math.cos(a)),
-            2, DARK_GRAY)
+            deg % 90 == 0 and 2 or 1, DARK_GRAY)
     end
+    -- 北表示はリング内側ではなく、外周上端の外側余白に置く。
+    local north_size = math.floor(26 * scale)
+    local north_dimen = text_dimen("N", north_size, true)
     draw_text_centered(bb, "N", cx,
-        cy - r - math.floor(40 * scale),
-        math.floor(30 * scale), true, BLACK)
+        cy - r - north_dimen.h - math.floor(8 * scale),
+        north_size, true, BLACK)
     -- 中心マーク。
     bb:paintRect(cx - 3, cy - 3, 7, 7, BLACK)
 
@@ -2828,7 +2845,10 @@ function Frame:_paint_aircraft(bb, L)
     -- 行間は文字サイズの約1.25倍とる。1.05倍では3行が
     -- 被った（2026-12-19実機確認）。
     local line_h = math.floor(label_size * 1.25)
-    local chosen, rects = Adsb.select_labels(items,
+    -- 3段ラベルは内容を省略せず、衝突するラベルだけ近傍の
+    -- 空き位置へオフセットして引き出し線で結ぶ（仕様書6.1）。
+    -- 配置範囲は右ペインとヘッダー・タブを避ける。
+    local chosen, rects = Adsb.place_labels(items,
         self.settings:get("max_labels") or 20,
         self.selected_hex, self.settings:get("units"),
         function(lines)
@@ -2838,18 +2858,38 @@ function Frame:_paint_aircraft(bb, L)
                 if d.w > w then w = d.w end
             end
             return w, line_h * #lines
-        end)
+        end,
+        {
+            x = math.floor(8 * L.scale),
+            y = L.header_h + math.floor(4 * L.scale),
+            w = L.w - L.panel_w - math.floor(16 * L.scale),
+            h = L.content_h - L.header_h
+                - math.floor(8 * L.scale),
+        })
+    self.label_rects = rects
     -- 空港オーバーレイは航空機記号・ラベルの下に描く。
     -- 空港ラベルは航空機ラベルと重なる場合に落とすため、
     -- 選択済みラベル矩形を渡す。
     self:_paint_airports(bb, L, rects)
+    -- 引き出し線は記号・ラベルの下に細線で描く。ダークモード
+    -- ではパレット入替により薄い灰になる。
     for i, item in ipairs(items) do
+        if chosen[i] and rects[i].leader then
+            draw_line(bb, item.x, item.y,
+                rects[i].anchor_x, rects[i].anchor_y,
+                1, DARK_GRAY)
+        end
+    end
+    for _, item in ipairs(items) do
         self:_paint_aircraft_symbol(bb, L, item)
+    end
+    for i, item in ipairs(items) do
         if chosen[i] then
             local rect = rects[i]
             -- 白地は敷かない。白い縁取りだけを付け、背景地図が
             -- 文字の隙間から見えるようにする（2026-12-19実機確認）。
-            -- 選択中は縁取りを太くして強調する。
+            -- ダークモードでは縁取りが黒になる。選択中は縁取りを
+            -- 太くして強調する。
             local selected = item.ac.hex == self.selected_hex
             for j, line in ipairs(rect.lines) do
                 draw_text_halo(bb, line, rect.x + 4,
@@ -2952,16 +2992,23 @@ function Frame:_paint_aircraft_symbol(bb, L, item)
     local color = ac.freshness == "stale" and GRAY or BLACK
     local selected = ac.hex == self.selected_hex
     if ac.ground then
-        -- 地上機：中抜き四角（選択時は塗りつぶし）。
+        -- 地上機：中抜き四角。選択時は二重枠で強調する。
         if selected then
-            bb:paintRect(x - size, y - size, size * 2, size * 2, BLACK)
-            bb:paintRect(x - size + 4, y - size + 4,
-                size * 2 - 8, size * 2 - 8, WHITE)
+            local outer = size + math.floor(8 * L.scale)
+            bb:paintRect(x - outer, y - outer, outer * 2, 3, BLACK)
+            bb:paintRect(x - outer, y + outer - 3,
+                outer * 2, 3, BLACK)
+            bb:paintRect(x - outer, y - outer, 3, outer * 2, BLACK)
+            bb:paintRect(x + outer - 3, y - outer,
+                3, outer * 2, BLACK)
         end
-        bb:paintRect(x - size, y - size, size * 2, 3, color)
-        bb:paintRect(x - size, y + size - 3, size * 2, 3, color)
-        bb:paintRect(x - size, y - size, 3, size * 2, color)
-        bb:paintRect(x + size - 3, y - size, 3, size * 2, color)
+        local brush = selected and 4 or 3
+        bb:paintRect(x - size, y - size, size * 2, brush, color)
+        bb:paintRect(x - size, y + size - brush,
+            size * 2, brush, color)
+        bb:paintRect(x - size, y - size, brush, size * 2, color)
+        bb:paintRect(x + size - brush, y - size,
+            brush, size * 2, color)
         return
     end
     -- 針路方向を指す三角形（0=北）。
@@ -2978,12 +3025,18 @@ function Frame:_paint_aircraft_symbol(bb, L, item)
     draw_line(bb, x2, y2, x3, y3, brush, color)
     draw_line(bb, x3, y3, x1, y1, brush, color)
     if selected then
+        -- 選択中は二重の円で他機と明確に区別する。
         draw_circle(bb, x, y, size * 2, 3, BLACK)
+        draw_circle(bb, x, y,
+            size * 2 + math.floor(8 * L.scale), 2, BLACK)
     end
 end
 
 function Frame:_paint_radar_panel(bb, L)
     local scale = L.scale
+    -- 円盤と右ペインの境界は1pxの区切り線で示す。
+    bb:paintRect(L.w - L.panel_w, L.header_h, 1,
+        L.content_h - L.header_h, GRAY)
     local x = L.w - L.panel_w + math.floor(16 * scale)
     local w = L.panel_w - math.floor(32 * scale)
     local y = L.header_h + math.floor(20 * scale)
@@ -3011,7 +3064,9 @@ function Frame:_paint_radar_panel(bb, L)
         function() self:_fetch_now() end)
     y = y + btn_h + math.floor(28 * scale)
     -- 選択中航空機の概要。1回目のタップで選択、同じ機体への
-    -- 2回目のタップで便詳細画面へ遷移する。
+    -- 2回目のタップで便詳細画面へ遷移する。コールサインと
+    -- 機種を見出し化し、以下はラベル付き行と1px区切り線で
+    -- コンパクトに整理する。
     draw_text(bb, "選択中", x, y, math.floor(18 * scale),
         true, DARK_GRAY)
     y = y + math.floor(34 * scale)
@@ -3029,28 +3084,40 @@ function Frame:_paint_radar_panel(bb, L)
             profile.lat, profile.lon, selected.lat, selected.lon)
         local lines = Adsb.label_lines(selected,
             self.settings:get("units"))
-        lines[#lines + 1] = string.format("距離 %.1f km",
-            selected.dist_km or 0)
-        lines[#lines + 1] = string.format("方位 %d°",
-            math.floor(bearing + 0.5))
-        lines[#lines + 1] = selected.track_deg
-            and string.format("針路 %d°",
-                math.floor(selected.track_deg + 0.5)) or "針路 不明"
-        if selected.baro_rate_fpm then
-            lines[#lines + 1] = string.format("昇降率 %d ft/min",
-                math.floor(selected.baro_rate_fpm))
-        end
-        lines[#lines + 1] = string.format("ICAO %s",
-            selected.hex)
+        local head = lines[1]
         if selected.type_code then
-            lines[#lines + 1] = "機種 " .. selected.type_code
+            head = head .. "  " .. selected.type_code
         end
-        for _, line in ipairs(lines) do
-            if line ~= "" then
-                draw_fit(bb, line, x, y, w, line_size, false, BLACK)
-                y = y + math.floor(30 * scale)
-            end
+        draw_cell(bb, head, x, y, w,
+            math.floor(22 * scale), true, BLACK)
+        y = y + math.floor(38 * scale)
+        bb:paintRect(x, y, w, 1, GRAY)
+        y = y + math.floor(10 * scale)
+        local rate = selected.baro_rate_fpm
+            and string.format("%d ft/min",
+                math.floor(selected.baro_rate_fpm)) or "不明"
+        local rows = {
+            { "距離・方位", string.format("%.1f km / %d°",
+                selected.dist_km or 0,
+                math.floor(bearing + 0.5)) },
+            { "高度・昇降率",
+                (lines[2] or "不明") .. " / " .. rate },
+            { "速度・針路", (lines[3] or "不明") .. " / "
+                .. (selected.track_deg and string.format("%d°",
+                    math.floor(selected.track_deg + 0.5))
+                    or "不明") },
+            { "ICAO", selected.hex },
+        }
+        local label_w = math.floor(118 * scale)
+        for _, row in ipairs(rows) do
+            draw_text(bb, row[1], x, y, line_size, false,
+                LABEL_GRAY)
+            draw_cell(bb, row[2], x + label_w, y,
+                w - label_w, line_size, false, BLACK)
+            y = y + math.floor(32 * scale)
+            bb:paintRect(x, y - math.floor(6 * scale), w, 1, GRAY)
         end
+        y = y + math.floor(6 * scale)
         draw_text(bb, "もう一度タップで便詳細", x, y, line_size,
             false, DARK_GRAY)
         y = y + math.floor(30 * scale)
@@ -3063,9 +3130,9 @@ function Frame:_paint_radar_panel(bb, L)
     -- 「閉じる」の真上に右寄せで置く（2026-12-19実機確認）。
     -- 白地は敷かず、白い縁取りのみで描く。
     local attr_size = math.floor(13 * scale)
-    -- クレジットは「閉じる」タブの真上から少しだけ上げる
-    -- （ダークモードでも同じ位置）。
-    local attr_y = L.content_h - math.floor(68 * scale)
+    -- クレジットは下部タブとの間に十分な余白を確保する
+    -- （2行目の下端からタブ上端まで24px相当以上空ける）。
+    local attr_y = L.content_h - math.floor(88 * scale)
     local credit1 = "地図: 国土地理院 最適化ベクトルタイル（加工）"
     local credit2 = "航空機: adsb.fi Open Data"
     draw_text_halo(bb, credit1,
@@ -3073,7 +3140,7 @@ function Frame:_paint_radar_panel(bb, L)
         attr_y, attr_size, false, DARK_GRAY, false)
     draw_text_halo(bb, credit2,
         L.w - L.margin - text_dimen(credit2, attr_size, false).w,
-        attr_y + math.floor(24 * scale), attr_size, false,
+        attr_y + math.floor(26 * scale), attr_size, false,
         DARK_GRAY, false)
 end
 

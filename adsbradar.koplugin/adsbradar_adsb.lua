@@ -168,14 +168,32 @@ function Adsb.label_text(ac, units)
     return table.concat(Adsb.label_lines(ac, units), " ")
 end
 
--- ラベルを付ける航空機を選ぶ（仕様書5.3）：選択中を最優先とし、
--- 次に中心に近い順、次に低高度順。衝突回避では、採用済みラベルと
--- 矩形が重なる低優先ラベルを落とす。
+-- 距離リングの数値ラベル位置。北東45度の同一方位軸上に揃え、
+-- 北表示や機体ラベルとの重なりを減らす（仕様書6.1）。
+function Adsb.ring_label_point(cx, cy, radius)
+    local d = radius * 0.70710678
+    return math.floor(cx + d + 0.5), math.floor(cy - d + 0.5)
+end
+
+local function rects_overlap(a, b, gap)
+    gap = gap or 0
+    return a.x - gap < b.x + b.w and b.x - gap < a.x + a.w
+        and a.y - gap < b.y + b.h and b.y - gap < a.y + a.h
+end
+
+-- ラベルを付ける航空機を選び、配置する（仕様書5.3／6.1）：
+-- 選択中を最優先とし、次に中心に近い順、次に低高度順。
+-- 3段ラベル（コールサイン・高度・速度）の内容は省略しない。
+-- 既定位置（記号の右）で採用済みラベルと矩形が重なる場合は、
+-- 近傍の空き位置へオフセットし、引き出し線の要否と接続点を
+-- 矩形へ記録する。空き位置が無ければそのラベルは付けない。
 -- items：画面位置{ac=, x=, y=}の一覧。
--- measure_fn(lines)は3段ラベルの幅と高さを返す。項目番号をキーとする集合と、
--- 同じく項目番号をキーとするラベル矩形を返す。
-function Adsb.select_labels(items, max_labels, selected_hex,
-        units, measure_fn)
+-- measure_fn(lines)は3段ラベルの幅と高さを返す。
+-- bounds（任意）{x=, y=, w=, h=}の外へは配置しない。
+-- 項目番号をキーとする集合と、同じく項目番号をキーとする
+-- ラベル矩形（lines、leader、anchor_x、anchor_yを含む）を返す。
+function Adsb.place_labels(items, max_labels, selected_hex,
+        units, measure_fn, bounds)
     local order = {}
     for i, item in ipairs(items) do
         order[#order + 1] = i
@@ -198,27 +216,76 @@ function Adsb.select_labels(items, max_labels, selected_hex,
         local item = items[i]
         local lines = Adsb.label_lines(item.ac, units)
         local w, h = measure_fn(lines)
-        local rect = {
-            x = item.x + 14, y = item.y - math.floor(h / 2),
-            w = w + 8, h = h + 4, lines = lines,
+        local rw, rh = w + 8, h + 4
+        -- 候補位置（矩形左上）。先頭が既定位置であり、以降は
+        -- 記号の周囲を近い順に回る。最後に段階的に遠ざける。
+        local base = {
+            { 14, -math.floor(rh / 2) },
+            { 14, -rh - 10 },
+            { 14, 10 },
+            { -14 - rw, -math.floor(rh / 2) },
+            { -14 - rw, -rh - 10 },
+            { -14 - rw, 10 },
+            { -math.floor(rw / 2), -rh - 16 },
+            { -math.floor(rw / 2), 16 },
         }
-        local collides = false
-        for _, other in ipairs(accepted) do
-            if rect.x < other.x + other.w
-                    and other.x < rect.x + rect.w
-                    and rect.y < other.y + other.h
-                    and other.y < rect.y + rect.h then
-                collides = true
-                break
+        local candidates = {}
+        for _, p in ipairs(base) do
+            candidates[#candidates + 1] = p
+        end
+        for step = 1, 4 do
+            local dx, dy = step * 30, step * 22
+            for _, p in ipairs(base) do
+                candidates[#candidates + 1] = { p[1] + dx, p[2] }
+                candidates[#candidates + 1] = { p[1] - dx, p[2] }
+                candidates[#candidates + 1] = { p[1], p[2] + dy }
+                candidates[#candidates + 1] = { p[1], p[2] - dy }
             end
         end
-        if not collides then
+        local placed = nil
+        for ci, p in ipairs(candidates) do
+            local rect = {
+                x = item.x + p[1], y = item.y + p[2],
+                w = rw, h = rh, lines = lines,
+                leader = ci > 1,
+            }
+            local inside = not bounds
+                or (rect.x >= bounds.x and rect.y >= bounds.y
+                    and rect.x + rect.w <= bounds.x + bounds.w
+                    and rect.y + rect.h <= bounds.y + bounds.h)
+            if inside then
+                local collides = false
+                for _, other in ipairs(accepted) do
+                    if rects_overlap(rect, other, 2) then
+                        collides = true
+                        break
+                    end
+                end
+                if not collides then
+                    placed = rect
+                    break
+                end
+            end
+        end
+        if placed then
+            -- 引き出し線の接続点は矩形辺上の最近点とする。
+            placed.anchor_x = math.max(placed.x,
+                math.min(item.x, placed.x + placed.w))
+            placed.anchor_y = math.max(placed.y,
+                math.min(item.y, placed.y + placed.h))
             chosen[i] = true
-            rects[i] = rect
-            accepted[#accepted + 1] = rect
+            rects[i] = placed
+            accepted[#accepted + 1] = placed
         end
     end
     return chosen, rects
+end
+
+-- 旧名。配置まで行うplace_labelsへの委譲である。
+function Adsb.select_labels(items, max_labels, selected_hex,
+        units, measure_fn, bounds)
+    return Adsb.place_labels(items, max_labels, selected_hex,
+        units, measure_fn, bounds)
 end
 
 -- 連続失敗n回後の指数バックオフ遅延。
