@@ -233,7 +233,7 @@ package.preload["ssl.https"] = function()
                     return 1, 404, {}
                 end
                 local tag = mode == "newer"
-                    and "v0.3.1" or "v0.3.0"
+                    and "v9.9.9" or "v0.0.1"
                 body = '{"tag_name":"' .. tag .. '",'
                     .. '"name":"test release",'
                     .. '"body":"## 変更\\n- 空港表示",'
@@ -244,7 +244,7 @@ package.preload["ssl.https"] = function()
                     .. tag .. '/adsbradar-' .. tag .. '.zip",'
                     .. '"size":' .. tostring(
                         _G.update_zip_size or 0) .. '}]}'
-            elseif req.url:find("adsbradar-v0.3.1.zip", 1, true) then
+            elseif req.url:find("adsbradar-v9.9.9.zip", 1, true) then
                 body = _G.update_zip_bytes
                 if not body then return nil, "no zip fixture" end
             elseif req.url:find("adsbdb.com", 1, true) then
@@ -1098,7 +1098,7 @@ do
     write_file("/tmp/adsb_update_src/adsbradar.koplugin/main.lua",
         "-- dummy new version\n")
     write_file("/tmp/adsb_update_src/adsbradar.koplugin/_meta.lua",
-        'return { version = "0.3.1" }\n')
+        'return { version = "9.9.9" }\n')
     write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/main.lua",
         "-- dummy old version\n")
     write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
@@ -1114,7 +1114,7 @@ do
     run_scheduled(20)
     local update_confirm = last_shown()
     check("update confirm shown", update_confirm ~= nil
-        and update_confirm.text:find("v0.3.1", 1, true) ~= nil
+        and update_confirm.text:find("v9.9.9", 1, true) ~= nil
         and update_confirm.text:find("空港表示", 1, true) ~= nil,
         update_confirm and update_confirm.text)
     update_confirm.ok_callback()
@@ -1124,7 +1124,7 @@ do
     local backup_meta = read_file(
         "/tmp/adsb_smoke/plugins/adsbradar.koplugin.bak/_meta.lua")
     check("update applied", new_meta ~= nil
-        and new_meta:find("0.3.1", 1, true) ~= nil, new_meta)
+        and new_meta:find("9.9.9", 1, true) ~= nil, new_meta)
     check("update backup kept", backup_meta ~= nil
         and backup_meta:find("0.3.0", 1, true) ~= nil,
         backup_meta)
