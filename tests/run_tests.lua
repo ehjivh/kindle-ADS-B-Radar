@@ -15,6 +15,7 @@ local History = require("adsbradar_history")
 local Route = require("adsbradar_route")
 local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
+local AirLabs = require("adsbradar_airlabs")
 
 local passed, failed = 0, 0
 local failures = {}
@@ -833,6 +834,195 @@ do
     check("route query rejects placeholder",
         Route.usable_callsign("@@@@@@@@") == nil
         and Route.build_url("@@@@@@@@") == nil)
+end
+
+
+--------------------------------------------------------------------------
+-- AirLabs発着表と近傍推定分類
+--------------------------------------------------------------------------
+
+do
+    check("airlabs iata normalize",
+        AirLabs.normalize_iata(" kix ") == "KIX"
+        and AirLabs.normalize_iata("KI") == nil
+        and AirLabs.normalize_iata("KIXX") == nil
+        and AirLabs.normalize_iata("K1X") == nil
+        and AirLabs.normalize_iata(nil) == nil)
+    local dep_url = AirLabs.build_url("dep", "kix", "KEY123")
+    check("airlabs dep url", dep_url ==
+        "https://airlabs.co/api/v9/schedules?dep_iata=KIX"
+        .. "&api_key=KEY123", dep_url)
+    local arr_url = AirLabs.build_url("arr", "HND", "a b")
+    check("airlabs arr url encoded", arr_url ~= nil
+        and arr_url:find("arr_iata=HND", 1, true) ~= nil
+        and arr_url:find("api_key=a%20b", 1, true) ~= nil,
+        arr_url)
+    check("airlabs url needs key",
+        AirLabs.build_url("dep", "KIX", "") == nil
+        and AirLabs.build_url("dep", "XX", "KEY") == nil)
+
+    -- 出発便：遅延・コードシェア・欠航・項目欠落を含む。
+    local dep_flights, dep_err = AirLabs.parse({
+        response = {
+            {
+                airline_iata = "NH", flight_iata = "NH123",
+                flight_icao = "ANA123",
+                dep_iata = "KIX", dep_terminal = "1",
+                dep_gate = "12",
+                dep_time = "2026-12-19 19:00",
+                dep_estimated = "2026-12-19 19:25",
+                dep_delayed = 25,
+                arr_iata = "HND", arr_terminal = "2",
+                arr_gate = "55", arr_baggage = "3",
+                arr_time = "2026-12-19 20:10",
+                status = "scheduled",
+            },
+            {
+                airline_iata = "JL", flight_iata = "JL456",
+                cs_airline_iata = "AA",
+                cs_flight_iata = "AA7890",
+                dep_iata = "KIX",
+                dep_time = "2026-12-19 18:00",
+                arr_iata = "NRT",
+                arr_time = "2026-12-19 19:20",
+                status = "cancelled",
+            },
+            {
+                flight_iata = "MM789",
+                dep_iata = "KIX",
+                dep_time = "2026-12-19 17:30",
+                dep_actual = "2026-12-19 17:32",
+                arr_iata = "CTS",
+                status = "active",
+            },
+            { status = "scheduled" }, -- 便名も相手空港も無い行
+        },
+    }, "dep")
+    check("airlabs dep parse", dep_flights ~= nil
+        and #dep_flights == 3, dep_err)
+    check("airlabs dep sorted by scheduled",
+        dep_flights[1].flight_iata == "MM789"
+        and dep_flights[2].flight_iata == "JL456"
+        and dep_flights[3].flight_iata == "NH123")
+    check("airlabs dep delayed",
+        dep_flights[3].delay_min == 25
+        and dep_flights[3].status_ja == "予定")
+    local dep_time, dep_kind =
+        AirLabs.display_time(dep_flights[3], "dep")
+    check("airlabs dep estimated time",
+        dep_time == "19:25" and dep_kind == "estimated",
+        dep_time)
+    local act_time, act_kind =
+        AirLabs.display_time(dep_flights[1], "dep")
+    check("airlabs dep actual time",
+        act_time == "17:32" and act_kind == "actual")
+    check("airlabs codeshare and cancelled",
+        dep_flights[2].codeshare == true
+        and dep_flights[2].status_ja == "欠航")
+    check("airlabs other airport dep",
+        dep_flights[3].other_iata == "HND")
+
+    -- 到着便：到着済・遅延はarr側を優先する。
+    local arr_flights = AirLabs.parse({
+        response = {
+            {
+                flight_iata = "NH999",
+                dep_iata = "HND",
+                dep_time = "2026-12-19 16:00",
+                arr_iata = "KIX", arr_terminal = 1,
+                arr_gate = "9", arr_baggage = "2",
+                arr_time = "2026-12-19 17:10",
+                arr_actual = "2026-12-19 17:40",
+                arr_delayed = 30, dep_delayed = 5,
+                status = "landed",
+            },
+        },
+    }, "arr")
+    check("airlabs arr parse", arr_flights ~= nil
+        and #arr_flights == 1
+        and arr_flights[1].other_iata == "HND"
+        and arr_flights[1].delay_min == 30
+        and arr_flights[1].status_ja == "到着済"
+        and arr_flights[1].arr_terminal == "1")
+    local arr_time, arr_kind =
+        AirLabs.display_time(arr_flights[1], "arr")
+    check("airlabs arr actual time",
+        arr_time == "17:40" and arr_kind == "actual")
+
+    -- エラー応答・空・形式不正。
+    local err_flights, err_msg = AirLabs.parse({
+        error = { code = "invalid_api_key",
+            message = "Invalid API key" },
+    }, "dep")
+    check("airlabs error json", err_flights == nil
+        and err_msg == "Invalid API key", err_msg)
+    local empty = AirLabs.parse({ response = {} }, "arr")
+    check("airlabs empty", empty ~= nil and #empty == 0)
+    check("airlabs garbage",
+        AirLabs.parse(nil, "dep") == nil
+        and AirLabs.parse({}, "dep") == nil
+        and AirLabs.parse("x", "dep") == nil)
+    check("airlabs time hhmm",
+        AirLabs.time_hhmm("2026-12-19 09:05") == "09:05"
+        and AirLabs.time_hhmm(nil) == nil
+        and AirLabs.time_hhmm("不明") == nil)
+
+    -- 近傍推定分類。bearingは空港から機体への方位。
+    local function nearby(over)
+        local ac = {
+            hex = "abc123", dist_km = 20, bearing_deg = 90,
+            track_deg = 270, alt_ft = 5000,
+            baro_rate_fpm = -800, ground = false,
+        }
+        for k, v in pairs(over or {}) do ac[k] = v end
+        return ac
+    end
+    -- 空港の東20km、降下しながら西へ接近＝到着推定。
+    check("nearby descending approach is arrival",
+        AirLabs.classify_nearby(nearby()) == "arr")
+    -- 空港の東20km、上昇しながら東へ離脱＝出発推定。
+    check("nearby climbing departure",
+        AirLabs.classify_nearby(nearby({
+            track_deg = 90, baro_rate_fpm = 1200,
+        })) == "dep")
+    -- 低高度で水平に接近＝最終進入として到着推定。
+    check("nearby low approach is arrival",
+        AirLabs.classify_nearby(nearby({
+            alt_ft = 2000, baro_rate_fpm = 0,
+        })) == "arr")
+    -- 高高度を水平通過＝対象外。
+    check("nearby level transit excluded",
+        AirLabs.classify_nearby(nearby({
+            alt_ft = 30000, baro_rate_fpm = 0,
+        })) == nil)
+    -- 降下していても離れていく機体は到着ではない。
+    check("nearby descending away excluded",
+        AirLabs.classify_nearby(nearby({
+            track_deg = 90, baro_rate_fpm = -800,
+        })) == nil)
+    -- 地上機は近傍のみ、遠方の地上機は対象外。
+    check("nearby ground",
+        AirLabs.classify_nearby(nearby({
+            ground = true, dist_km = 2, alt_ft = nil,
+        })) == "ground"
+        and AirLabs.classify_nearby(nearby({
+            ground = true, dist_km = 25, alt_ft = nil,
+        })) == nil)
+    check("nearby out of range",
+        AirLabs.classify_nearby(nearby({ dist_km = 40 })) == nil)
+    local grouped = AirLabs.classify_nearby_list({
+        nearby({ hex = "a1", dist_km = 25 }),
+        nearby({ hex = "a2", dist_km = 10 }),
+        nearby({ hex = "d1", track_deg = 90,
+            baro_rate_fpm = 1000 }),
+        nearby({ hex = "g1", ground = true, dist_km = 1,
+            alt_ft = nil }),
+        nearby({ hex = "x1", alt_ft = 30000,
+            baro_rate_fpm = 0 }),
+    })
+    check("nearby list grouped and sorted",
+        #grouped.arr == 2 and grouped.arr[1].hex == "a2"
+        and #grouped.dep == 1 and #grouped.ground == 1)
 end
 
 print(string.format("passed %d, failed %d", passed, failed))

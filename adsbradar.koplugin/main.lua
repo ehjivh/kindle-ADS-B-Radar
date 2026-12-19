@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.0.0完成系（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.0（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -9,7 +9,8 @@ Kindle ADS-B Radar（adsbradar.koplugin）――v1.0.0完成系（SPEC.md）。
 機能：プロファイル、地図更新（差分確認と容量上限）、
 レーダー、便詳細（高度履歴スパークラインとadsbdb推定経路）、
 空港・滑走路オーバーレイ（利用者が配置したOurAirports抽出JSON）、
-キャッシュ管理、GitHub Releasesによる自己更新、ダークモード、設定。
+キャッシュ管理、GitHub Releasesによる自己更新、ダークモード、設定、
+空港発着表（AirLabs、キー未設定時はadsb.fi近傍推定）。
 Phase 4（ISS等）は実装しない。
 --]]--
 
@@ -44,9 +45,10 @@ local History = require("adsbradar_history")
 local Route = require("adsbradar_route")
 local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
+local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.0.0"
+local VERSION = "1.1.0"
 
 -- 色は描画のたびに参照される変数で持つ。ダークモードでは
 -- 前景（BLACK）と背景（WHITE）、薄い灰と濃い灰を入れ替える
@@ -128,6 +130,8 @@ local DEFAULTS = {
     interval_mains = 20,
     interval_battery = 60,
     power_mode = "auto", -- mains／battery／auto
+    airport_iata = "KIX", -- 空港タブの選択空港
+    airport_auto_refresh = false, -- 空港タブ表示中の自動更新
 }
 
 --------------------------------------------------------------------------
@@ -668,7 +672,7 @@ function Frame:init()
     self.closed = false
     self.timers = {}
     self.buttons = {}
-    self.screen_id = "radar" -- radar／flight／selector／profiles／settings／info
+    self.screen_id = "radar" -- radar／flight／airport／selector／profiles／settings／info
     self.generation = 0
     self.aircraft = {}
     self.selected_hex = nil
@@ -690,6 +694,19 @@ function Frame:init()
     self.airports = nil -- Airports.parseの結果
     self.airports_state = "missing" -- missing／corrupt／ready
     self.tile_cap_bytes = TileCache.CAP_BYTES
+    -- 空港タブ（AirLabs発着表／近傍推定、仕様書6.4）。
+    self.airport_direction = "arr" -- arr／dep／ground（地上は推定時のみ）
+    self.airport_view = "list" -- list／select
+    self.airport_page = 1
+    self.airport_select_page = 1
+    self.airport_search = nil -- 空港選択の絞り込み文字列
+    self.airport_cache = {} -- IATA -> 取得結果（メモリ内のみ）
+    self.airport_state = "idle" -- idle／fetching／ok／failed／offline
+    self.airport_error = nil
+    self.airport_mode = nil -- airlabs／nearby（直近取得の方式）
+    self.airport_gen = 0 -- 空港切替・離脱で進み、遅れた結果を捨てる
+    self.airport_query_count = 0 -- セッション内のAirLabs照会数
+    self.airport_auto_task = nil
     self.notice = nil
     self.notice_seq = 0
     self.notice_task = nil
@@ -1063,7 +1080,8 @@ function Frame:_schedule_tick()
     self:_schedule(5, function()
         self:_sync_keep_awake()
         if self.screen_id == "radar"
-                or self.screen_id == "flight" then
+                or self.screen_id == "flight"
+                or self.screen_id == "airport" then
             UIManager:setDirty(self, "ui")
         end
         self:_schedule_tick()
@@ -2376,6 +2394,8 @@ function Frame:paintTo(bb, x, y)
             self:_paint_info(bb, L)
         elseif self.screen_id == "flight" then
             self:_paint_flight(bb, L)
+        elseif self.screen_id == "airport" then
+            self:_paint_airport(bb, L)
         else
             self:_paint_radar(bb, L)
         end
@@ -2471,6 +2491,7 @@ function Frame:_paint_bottom_bar(bb, L)
     local tabs = {
         { id = "radar", label = "レーダー" },
         { id = "flight", label = "便詳細" },
+        { id = "airport", label = "空港" },
         { id = "settings", label = "設定" },
         { id = "close", label = "閉じる" },
     }
@@ -2512,11 +2533,20 @@ function Frame:_on_tab(id)
         return
     end
     if id == "flight" then
+        self:_cancel_airport_auto()
+        self.airport_gen = self.airport_gen + 1
         self:_open_flight()
         return
     end
+    if id == "airport" then
+        self:_open_airport()
+        return
+    end
     -- 便詳細を離れる場合は照会を中止し、結果を捨てる。
+    -- 空港タブを離れる場合は自動更新を止め、遅れた取得結果を捨てる。
     self:_cancel_route_query(false)
+    self:_cancel_airport_auto()
+    self.airport_gen = self.airport_gen + 1
     self.screen_id = id
     if id == "radar" then
         self:_ensure_background()
@@ -3494,6 +3524,802 @@ function Frame:_paint_flight(bb, L)
 end
 
 --------------------------------------------------------------------------
+-- 空港タブ（AirLabs発着表／近傍推定、仕様書6.4）
+--
+-- APIキーが配置されていればAirLabsの発着表（時刻表・遅延）を
+-- 表示し、未設定の場合は案内で止めず、選択空港中心のadsb.fi
+-- 近傍推定（到着推定／出発推定／地上）へフォールバックする。
+-- キーは koreader/settings/adsbradar/airlabs_key.txt から読む
+-- だけで、表示・ログ・保存はしない。無料プランは月1,000
+-- クエリのため、5分キャッシュと手動更新を基本とする。
+--------------------------------------------------------------------------
+
+-- 空港データ未配置時にも選べる主要空港（座標は近傍推定の中心）。
+local AIRPORT_PRESETS = {
+    { iata = "KIX", name = "関西国際空港",
+        lat = 34.427299, lon = 135.244003 },
+    { iata = "ITM", name = "大阪国際空港・伊丹",
+        lat = 34.780853, lon = 135.440829 },
+    { iata = "HND", name = "東京国際空港・羽田",
+        lat = 35.549678, lon = 139.786958 },
+    { iata = "NRT", name = "成田国際空港",
+        lat = 35.768580, lon = 140.388714 },
+    { iata = "NGO", name = "中部国際空港",
+        lat = 34.858414, lon = 136.805408 },
+    { iata = "FUK", name = "福岡空港",
+        lat = 33.585899, lon = 130.451004 },
+    { iata = "CTS", name = "新千歳空港",
+        lat = 42.775200, lon = 141.692283 },
+    { iata = "OKA", name = "那覇空港",
+        lat = 26.192437, lon = 127.639804 },
+}
+
+function Frame:_airlabs_key_path()
+    return data_dir() .. "/airlabs_key.txt"
+end
+
+-- APIキーを読む。未配置・空ならnil。値は表示にもログにも出さない。
+function Frame:_airlabs_key()
+    local text = read_file(self:_airlabs_key_path())
+    if not text then return nil end
+    text = text:match("^%s*(.-)%s*$")
+    if text == "" then return nil end
+    return text
+end
+
+function Frame:_airport_iata()
+    return AirLabs.normalize_iata(
+        self.settings:get("airport_iata")) or "KIX"
+end
+
+-- IATAコードから空港情報（名称・座標）を引く。空港データ、
+-- 主要プリセットの順に探し、無ければコードだけを返す。
+function Frame:_airport_by_iata(iata)
+    if self.airports then
+        for _, airport in ipairs(self.airports.airports) do
+            if airport.iata == iata then
+                return airport
+            end
+        end
+    end
+    for _, preset in ipairs(AIRPORT_PRESETS) do
+        if preset.iata == iata then
+            return preset
+        end
+    end
+    return { iata = iata }
+end
+
+function Frame:_airport_name(iata)
+    local airport = self:_airport_by_iata(iata)
+    return airport and airport.name or nil
+end
+
+-- 選択肢の一覧。空港データがあればIATAコードを持つ空港を
+-- 大きい順・コード順に、無ければ主要プリセットを返す。
+-- searchがあればコード・名称・自治体名の部分一致で絞る。
+function Frame:_airport_choices(search)
+    local choices = {}
+    if self.airports then
+        local rank = {
+            large_airport = 1, medium_airport = 2,
+            small_airport = 3,
+        }
+        for _, airport in ipairs(self.airports.airports) do
+            if airport.iata then
+                choices[#choices + 1] = airport
+            end
+        end
+        table.sort(choices, function(a, b)
+            local ra = rank[a.type] or 9
+            local rb = rank[b.type] or 9
+            if ra ~= rb then return ra < rb end
+            return a.iata < b.iata
+        end)
+    else
+        for _, preset in ipairs(AIRPORT_PRESETS) do
+            choices[#choices + 1] = preset
+        end
+    end
+    if search and search ~= "" then
+        local needle = search:lower()
+        local filtered = {}
+        for _, airport in ipairs(choices) do
+            local hay = (airport.iata .. " "
+                .. (airport.name or "") .. " "
+                .. (airport.municipality or "")):lower()
+            if hay:find(needle, 1, true) then
+                filtered[#filtered + 1] = airport
+            end
+        end
+        choices = filtered
+    end
+    return choices
+end
+
+function Frame:_select_airport(iata)
+    local code = AirLabs.normalize_iata(iata)
+    if not code then return false end
+    self.settings:set("airport_iata", code)
+    self.airport_view = "list"
+    self.airport_page = 1
+    self.airport_direction = "arr"
+    self.airport_gen = self.airport_gen + 1
+    self:_fetch_airport(false)
+    return true
+end
+
+function Frame:_airport_iata_dialog()
+    local dialog
+    dialog = InputDialog:new{
+        title = "IATAコード（3文字）",
+        input = self:_airport_iata(),
+        input_hint = "例: KIX",
+        buttons = { {
+            { text = "キャンセル",
+              callback = function()
+                  UIManager:close(dialog)
+              end },
+            { text = "選択",
+              callback = function()
+                  local text = dialog:getInputText()
+                  UIManager:close(dialog)
+                  if not self:_select_airport(text) then
+                      UIManager:show(InfoMessage:new{
+                          text = "IATAコードは英字3文字で"
+                              .. "入力すること（例: KIX）。",
+                      })
+                  end
+              end },
+        } },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function Frame:_airport_search_dialog()
+    local dialog
+    dialog = InputDialog:new{
+        title = "空港を検索（コード・名称）",
+        input = self.airport_search or "",
+        input_hint = "例: KIX、Kansai",
+        buttons = { {
+            { text = "キャンセル",
+              callback = function()
+                  UIManager:close(dialog)
+              end },
+            { text = "検索",
+              callback = function()
+                  local text = dialog:getInputText()
+                  UIManager:close(dialog)
+                  text = text and text:match("^%s*(.-)%s*$")
+                  self.airport_search =
+                      (text and text ~= "") and text or nil
+                  self.airport_select_page = 1
+                  UIManager:setDirty(self, "full")
+              end },
+        } },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function Frame:_cancel_airport_auto()
+    if self.airport_auto_task then
+        UIManager:unschedule(self.airport_auto_task)
+        self.timers[self.airport_auto_task] = nil
+        self.airport_auto_task = nil
+    end
+end
+
+-- 自動更新は既定OFF。ONのときだけ、空港タブ表示中に10分ごとに
+-- 再取得する（無料枠の消費を抑えるため）。
+function Frame:_schedule_airport_auto()
+    self:_cancel_airport_auto()
+    if not self.settings:get("airport_auto_refresh") then
+        return
+    end
+    if self.screen_id ~= "airport" then return end
+    self.airport_auto_task = self:_schedule(600, function()
+        self.airport_auto_task = nil
+        if self.screen_id == "airport"
+                and self.settings:get("airport_auto_refresh") then
+            self:_fetch_airport(true)
+            self:_schedule_airport_auto()
+        end
+    end)
+end
+
+function Frame:_open_airport()
+    self:_cancel_route_query(false)
+    self.screen_id = "airport"
+    self.airport_view = "list"
+    UIManager:setDirty(self, "full")
+    self:_fetch_airport(false)
+    self:_schedule_airport_auto()
+end
+
+-- 取得開始。5分以内のキャッシュがあれば照会しない。
+-- キーの有無で方式が決まるため、キーを配置すれば次回取得
+-- （キャッシュ切れ、または手動更新）からAirLabs方式になる。
+function Frame:_fetch_airport(force)
+    if self.closed then return end
+    local iata = self:_airport_iata()
+    local key = self:_airlabs_key()
+    local mode = key and "airlabs" or "nearby"
+    local cached = self.airport_cache[iata]
+    if not force and cached and cached.mode == mode
+            and os.time() - cached.at < AirLabs.CACHE_SECONDS then
+        self.airport_mode = mode
+        self.airport_state = "ok"
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    if not network_connected() then
+        self.airport_mode = mode
+        self.airport_state = "offline"
+        self.airport_error = "オフライン（Wi-Fi未接続）"
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    self.airport_mode = mode
+    self.airport_state = "fetching"
+    self.airport_error = nil
+    UIManager:setDirty(self, "ui")
+    self.airport_gen = self.airport_gen + 1
+    local gen = self.airport_gen
+    -- 取得中表示を描画させてから同期リクエストへ入る。
+    self:_schedule(0.5, function()
+        if gen ~= self.airport_gen then return end
+        local ok, err = pcall(self._fetch_airport_blocking,
+            self, gen, iata, mode, key)
+        if not ok then
+            logger.warn("adsbradar: airport fetch failed:", err)
+            if gen == self.airport_gen then
+                self.airport_state = "failed"
+                self.airport_error = tostring(err)
+                UIManager:setDirty(self, "ui")
+            end
+        end
+    end)
+end
+
+function Frame:_fetch_airport_blocking(gen, iata, mode, key)
+    if mode == "airlabs" then
+        local entry = { at = os.time(), mode = mode }
+        local any_ok = false
+        for _, direction in ipairs({ "arr", "dep" }) do
+            if gen ~= self.airport_gen then return end
+            local url = AirLabs.build_url(direction, iata, key)
+            self.airport_query_count =
+                self.airport_query_count + 1
+            local body, code, err = https_get(url, nil, 15)
+            if gen ~= self.airport_gen then return end
+            if body and code == 200 then
+                local decoded = Profiles.json_decode(body)
+                local flights, parse_err =
+                    AirLabs.parse(decoded, direction)
+                if flights then
+                    entry[direction] = { flights = flights }
+                    any_ok = true
+                else
+                    entry[direction] = { error = parse_err }
+                end
+            else
+                entry[direction] = {
+                    error = err or ("HTTP " .. tostring(code)),
+                }
+            end
+        end
+        if gen ~= self.airport_gen then return end
+        self.airport_cache[iata] = entry
+        self.airport_state = any_ok and "ok" or "failed"
+        self.airport_error = any_ok and nil
+            or (entry.arr and entry.arr.error)
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    -- 近傍推定：選択空港を中心にadsb.fiで取得する。
+    local airport = self:_airport_by_iata(iata)
+    if not airport.lat or not airport.lon then
+        self.airport_state = "failed"
+        self.airport_error = "空港の座標が分からないため"
+            .. "推定できない。空港一覧から選ぶこと。"
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    local url = Adsb.build_url(airport.lat, airport.lon,
+        AirLabs.NEARBY_RANGE_KM)
+    local body, code, err = https_get(url, nil, 15)
+    if gen ~= self.airport_gen then return end
+    if not body or code ~= 200 then
+        self.airport_state = "failed"
+        self.airport_error = err or ("HTTP " .. tostring(code))
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    local decoded = Profiles.json_decode(body)
+    if type(decoded) ~= "table" then
+        self.airport_state = "failed"
+        self.airport_error = "応答がJSONではない"
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    local aircraft = Adsb.filter(decoded, function(lat, lon)
+        local dist = Projection.distance_bearing(
+            airport.lat, airport.lon, lat, lon)
+        return dist
+    end, {
+        range_km = AirLabs.NEARBY_RANGE_KM,
+        show_ground = true,
+        interval_s = self:_interval(),
+    })
+    for _, ac in ipairs(aircraft) do
+        local _, bearing = Projection.distance_bearing(
+            airport.lat, airport.lon, ac.lat, ac.lon)
+        ac.bearing_deg = bearing
+    end
+    if gen ~= self.airport_gen then return end
+    self.airport_cache[iata] = {
+        at = os.time(), mode = mode,
+        nearby = AirLabs.classify_nearby_list(aircraft),
+    }
+    self.airport_state = "ok"
+    self.airport_error = nil
+    UIManager:setDirty(self, "ui")
+end
+
+-- 発着表の行タップ。追跡中機体とコールサインが一致すれば
+-- 便詳細を開き、無ければ要約ダイアログを出す。
+function Frame:_airport_flight_tap(flight)
+    local candidates = {
+        flight.flight_icao, flight.flight_iata,
+        flight.cs_flight_iata,
+    }
+    for _, ac in ipairs(self.aircraft) do
+        local cs = Adsb.clean_callsign(ac.callsign)
+        if cs then
+            for _, candidate in ipairs(candidates) do
+                if candidate and cs:upper() == candidate:upper() then
+                    self.selected_hex = ac.hex
+                    self.detail_ac = ac
+                    self.detail_seen_at =
+                        self.fetched_at or os.time()
+                    self:_open_flight()
+                    return
+                end
+            end
+        end
+    end
+    local function time_line(label, scheduled, estimated, actual)
+        local parts = {}
+        if scheduled then
+            parts[#parts + 1] = "予定 "
+                .. (AirLabs.time_hhmm(scheduled) or scheduled)
+        end
+        if estimated then
+            parts[#parts + 1] = "推定 "
+                .. (AirLabs.time_hhmm(estimated) or estimated)
+        end
+        if actual then
+            parts[#parts + 1] = "実績 "
+                .. (AirLabs.time_hhmm(actual) or actual)
+        end
+        if #parts == 0 then return nil end
+        return label .. "：" .. table.concat(parts, "／")
+    end
+    local lines = {}
+    lines[#lines + 1] = (flight.flight_iata or "便名不明")
+        .. (flight.codeshare
+            and ("（共同運航 " .. flight.cs_flight_iata .. "）")
+            or "")
+    lines[#lines + 1] = string.format("%s → %s",
+        flight.dep_iata or "?", flight.arr_iata or "?")
+    lines[#lines + 1] = "状態：" .. flight.status_ja
+        .. (flight.delay_min and flight.delay_min > 0
+            and string.format("（遅延 +%d分）",
+                math.floor(flight.delay_min)) or "")
+    local dep_line = time_line("出発", flight.dep_time,
+        flight.dep_estimated, flight.dep_actual)
+    if dep_line then lines[#lines + 1] = dep_line end
+    local arr_line = time_line("到着", flight.arr_time,
+        flight.arr_estimated, flight.arr_actual)
+    if arr_line then lines[#lines + 1] = arr_line end
+    if flight.dep_terminal or flight.dep_gate then
+        lines[#lines + 1] = "出発ターミナル／ゲート："
+            .. (flight.dep_terminal or "-") .. "／"
+            .. (flight.dep_gate or "-")
+    end
+    if flight.arr_terminal or flight.arr_gate
+            or flight.arr_baggage then
+        lines[#lines + 1] = "到着ターミナル／ゲート／手荷物："
+            .. (flight.arr_terminal or "-") .. "／"
+            .. (flight.arr_gate or "-") .. "／"
+            .. (flight.arr_baggage or "-")
+    end
+    UIManager:show(InfoMessage:new{
+        text = table.concat(lines, "\n"),
+    })
+end
+
+-- 近傍推定の行タップ。追跡中機体として便詳細を開く。
+function Frame:_airport_nearby_tap(ac)
+    local found = false
+    for _, other in ipairs(self.aircraft) do
+        if other.hex == ac.hex then
+            found = true
+            break
+        end
+    end
+    if not found then
+        self.aircraft[#self.aircraft + 1] = ac
+    end
+    self.selected_hex = ac.hex
+    self.detail_ac = ac
+    local cached = self.airport_cache[self:_airport_iata()]
+    self.detail_seen_at = cached and cached.at or os.time()
+    self.history:append(ac.hex, {
+        t = self.detail_seen_at, alt_ft = ac.alt_ft,
+        gs_kt = ac.gs_kt, lat = ac.lat, lon = ac.lon,
+    })
+    self:_open_flight()
+end
+
+function Frame:_paint_airport(bb, L)
+    if self.airport_view == "select" then
+        self:_paint_airport_select(bb, L)
+        return
+    end
+    local scale = L.scale
+    local iata = self:_airport_iata()
+    local name = self:_airport_name(iata)
+    local y = self:_header(bb, L,
+        "空港発着：" .. iata .. (name and (" " .. name) or ""))
+    y = self:_paint_notice(bb, L, y)
+    local cached = self.airport_cache[iata]
+    local mode = cached and cached.mode or self.airport_mode
+        or (self:_airlabs_key() and "airlabs" or "nearby")
+    -- 操作ボタン列。
+    local btn_h = math.floor(56 * scale)
+    local x = L.margin
+    local function control(label, w, filled, action)
+        self:_draw_button(bb, L, {
+            x = x, y = y, w = math.floor(w * scale), h = btn_h,
+        }, label, filled, action, math.floor(18 * scale))
+        x = x + math.floor((w + 14) * scale)
+    end
+    control("空港を選ぶ", 230, false, function()
+        self.airport_view = "select"
+        self.airport_select_page = 1
+        UIManager:setDirty(self, "full")
+    end)
+    control("IATA入力", 190, false, function()
+        self:_airport_iata_dialog()
+    end)
+    control("到着", 140, self.airport_direction == "arr",
+        function()
+            self.airport_direction = "arr"
+            self.airport_page = 1
+            UIManager:setDirty(self, "full")
+        end)
+    control("出発", 140, self.airport_direction == "dep",
+        function()
+            self.airport_direction = "dep"
+            self.airport_page = 1
+            UIManager:setDirty(self, "full")
+        end)
+    if mode == "nearby" then
+        control("地上", 140, self.airport_direction == "ground",
+            function()
+                self.airport_direction = "ground"
+                self.airport_page = 1
+                UIManager:setDirty(self, "full")
+            end)
+    elseif self.airport_direction == "ground" then
+        self.airport_direction = "arr"
+    end
+    local update_w = math.floor(170 * scale)
+    self:_draw_button(bb, L, {
+        x = L.w - L.margin - update_w, y = y,
+        w = update_w, h = btn_h,
+    }, "更新", false, function()
+        self:_fetch_airport(true)
+    end, math.floor(18 * scale))
+    y = y + btn_h + math.floor(18 * scale)
+    -- 方式と取得状態。
+    local status_size = math.floor(16 * scale)
+    if mode == "nearby" then
+        draw_fit(bb,
+            "推定表示（APIキー未設定）：adsb.fi近傍推定。"
+            .. "時刻表・遅延は分からない。",
+            L.margin, y, L.w - 2 * L.margin,
+            status_size, true, BLACK)
+        y = y + math.floor(32 * scale)
+        draw_fit(bb,
+            "airlabs.coで無料キーを取得し、"
+            .. "koreader/settings/adsbradar/airlabs_key.txt "
+            .. "へ置くと発着表になる。",
+            L.margin, y, L.w - 2 * L.margin,
+            status_size, false, DARK_GRAY)
+        y = y + math.floor(36 * scale)
+    else
+        local fetched = cached and string.format(
+            "取得 %s", os.date("%H:%M:%S", cached.at))
+            or "未取得"
+        draw_fit(bb, string.format(
+            "AirLabs発着表　%s　照会 %d回（このセッション）",
+            fetched, self.airport_query_count),
+            L.margin, y, L.w - 2 * L.margin,
+            status_size, false, DARK_GRAY)
+        y = y + math.floor(36 * scale)
+    end
+    if self.airport_state == "fetching" then
+        draw_text(bb, "取得中…", L.margin,
+            y + math.floor(12 * scale),
+            math.floor(20 * scale), false, DARK_GRAY)
+        return
+    end
+    if self.airport_state == "offline"
+            or self.airport_state == "failed" then
+        if not cached then
+            draw_fit(bb, "取得できない："
+                .. tostring(self.airport_error or "不明"),
+                L.margin, y + math.floor(12 * scale),
+                L.w - 2 * L.margin,
+                math.floor(19 * scale), false, BLACK)
+            return
+        end
+        draw_fit(bb, "更新失敗（前回結果を表示）："
+            .. tostring(self.airport_error or "不明"),
+            L.margin, y, L.w - 2 * L.margin,
+            status_size, false, DARK_GRAY)
+        y = y + math.floor(34 * scale)
+    end
+    if not cached then
+        draw_text(bb, "まだ取得していない。", L.margin,
+            y + math.floor(12 * scale),
+            math.floor(19 * scale), false, DARK_GRAY)
+        return
+    end
+    -- 一覧本体。
+    local row_h = math.floor(52 * scale)
+    local rows_bottom = L.content_h - math.floor(96 * scale)
+    local per_page = math.max(1,
+        math.floor((rows_bottom - y) / row_h))
+    local items
+    if mode == "airlabs" then
+        local entry = cached[self.airport_direction]
+        if entry and entry.error then
+            draw_fit(bb, "取得できない：" .. entry.error,
+                L.margin, y + math.floor(12 * scale),
+                L.w - 2 * L.margin,
+                math.floor(19 * scale), false, BLACK)
+            return
+        end
+        items = entry and entry.flights or {}
+    else
+        items = cached.nearby
+            and cached.nearby[self.airport_direction] or {}
+    end
+    if #items == 0 then
+        draw_text(bb,
+            mode == "airlabs"
+                and "対象の便がない（取得範囲は現在時刻周辺）。"
+                or "対象の機体がない。",
+            L.margin, y + math.floor(12 * scale),
+            math.floor(19 * scale), false, DARK_GRAY)
+        return
+    end
+    local pages = math.max(1, math.ceil(#items / per_page))
+    if self.airport_page > pages then
+        self.airport_page = pages
+    end
+    local first = (self.airport_page - 1) * per_page + 1
+    local row_size = math.floor(18 * scale)
+    for i = first, math.min(#items, first + per_page - 1) do
+        local item = items[i]
+        local rect = {
+            x = L.margin, y = y,
+            w = L.w - 2 * L.margin, h = row_h,
+        }
+        local text_y = y + math.floor(6 * scale)
+        if mode == "airlabs" then
+            local flight = item
+            self:_add_button(rect, function()
+                self:_airport_flight_tap(flight)
+            end)
+            local time_text = AirLabs.display_time(
+                flight, self.airport_direction)
+            draw_text(bb, time_text or "--:--", L.margin,
+                text_y, row_size, true, BLACK)
+            local flight_label = flight.flight_iata or "便名不明"
+            if flight.codeshare then
+                flight_label = flight_label .. "（共同運航）"
+            end
+            draw_fit(bb, flight_label,
+                L.margin + math.floor(150 * scale), text_y,
+                math.floor(300 * scale), row_size, false, BLACK)
+            local other = flight.other_iata or "?"
+            local other_name = self:_airport_name(other)
+            draw_fit(bb,
+                other .. (other_name and (" " .. other_name) or ""),
+                L.margin + math.floor(470 * scale), text_y,
+                math.floor(430 * scale), row_size, false, BLACK)
+            local status_text = flight.status_ja
+            local status_bold = false
+            if flight.delay_min and flight.delay_min > 0 then
+                status_text = string.format("遅延 +%d分",
+                    math.floor(flight.delay_min))
+                status_bold = true
+            end
+            draw_fit(bb, status_text,
+                L.margin + math.floor(920 * scale), text_y,
+                math.floor(220 * scale), row_size,
+                status_bold, BLACK)
+            local gate_text = ""
+            if self.airport_direction == "arr" then
+                if flight.arr_terminal or flight.arr_gate
+                        or flight.arr_baggage then
+                    gate_text = "T" .. (flight.arr_terminal or "-")
+                        .. " G" .. (flight.arr_gate or "-")
+                        .. " 手荷物" .. (flight.arr_baggage or "-")
+                end
+            elseif flight.dep_terminal or flight.dep_gate then
+                gate_text = "T" .. (flight.dep_terminal or "-")
+                    .. " G" .. (flight.dep_gate or "-")
+            end
+            if gate_text ~= "" then
+                draw_fit(bb, gate_text,
+                    L.margin + math.floor(1150 * scale), text_y,
+                    L.w - 2 * L.margin - math.floor(1150 * scale),
+                    row_size, false, DARK_GRAY)
+            end
+        else
+            local ac = item
+            self:_add_button(rect, function()
+                self:_airport_nearby_tap(ac)
+            end)
+            local label = Adsb.clean_callsign(ac.callsign)
+                or ac.registration or ac.hex
+            draw_fit(bb, label, L.margin, text_y,
+                math.floor(300 * scale), row_size, true, BLACK)
+            draw_text(bb, string.format("%.1f km", ac.dist_km),
+                L.margin + math.floor(320 * scale), text_y,
+                row_size, false, BLACK)
+            draw_text(bb,
+                ac.ground and "地上"
+                    or (ac.alt_ft and string.format("%d ft",
+                        math.floor(ac.alt_ft + 0.5)) or "高度不明"),
+                L.margin + math.floor(520 * scale), text_y,
+                row_size, false, BLACK)
+            draw_text(bb,
+                ac.gs_kt and string.format("%d kt",
+                    math.floor(ac.gs_kt + 0.5)) or "速度不明",
+                L.margin + math.floor(760 * scale), text_y,
+                row_size, false, BLACK)
+            draw_text(bb,
+                ac.baro_rate_fpm and string.format("%+d ft/min",
+                    math.floor(ac.baro_rate_fpm)) or "昇降率不明",
+                L.margin + math.floor(960 * scale), text_y,
+                row_size, false, BLACK)
+            local category_label = {
+                arr = "到着推定", dep = "出発推定",
+                ground = "地上",
+            }
+            draw_text(bb,
+                category_label[ac.nearby_category] or "",
+                L.margin + math.floor(1200 * scale), text_y,
+                row_size, false, DARK_GRAY)
+        end
+        bb:paintRect(L.margin,
+            y + row_h - math.floor(8 * scale),
+            L.w - 2 * L.margin, 1, LIGHT_GRAY)
+        y = y + row_h
+    end
+    if pages > 1 then
+        self:_paint_pager(bb, L, self.airport_page, pages,
+            function(page)
+                self.airport_page = page
+                UIManager:setDirty(self, "full")
+            end)
+    end
+end
+
+function Frame:_paint_airport_select(bb, L)
+    local scale = L.scale
+    local y = self:_header(bb, L, "空港を選ぶ")
+    y = self:_paint_notice(bb, L, y)
+    local btn_h = math.floor(56 * scale)
+    self:_draw_button(bb, L, {
+        x = L.margin, y = y,
+        w = math.floor(260 * scale), h = btn_h,
+    }, "検索", false, function()
+        self:_airport_search_dialog()
+    end, math.floor(18 * scale))
+    if self.airport_search then
+        self:_draw_button(bb, L, {
+            x = L.margin + math.floor(280 * scale), y = y,
+            w = math.floor(300 * scale), h = btn_h,
+        }, "絞り込み解除", false, function()
+            self.airport_search = nil
+            self.airport_select_page = 1
+            UIManager:setDirty(self, "full")
+        end, math.floor(18 * scale))
+        draw_fit(bb, "検索：" .. self.airport_search,
+            L.margin + math.floor(610 * scale),
+            y + math.floor(12 * scale),
+            L.w - 2 * L.margin - math.floor(610 * scale),
+            math.floor(17 * scale), false, DARK_GRAY)
+    end
+    y = y + btn_h + math.floor(20 * scale)
+    if not self.airports then
+        draw_fit(bb,
+            "空港データ未配置のため主要空港のみ表示する。"
+            .. "IATA入力では任意の空港を指定できる。",
+            L.margin, y, L.w - 2 * L.margin,
+            math.floor(16 * scale), false, DARK_GRAY)
+        y = y + math.floor(36 * scale)
+    end
+    local choices = self:_airport_choices(self.airport_search)
+    if #choices == 0 then
+        draw_text(bb, "該当する空港がない。", L.margin,
+            y + math.floor(12 * scale),
+            math.floor(19 * scale), false, DARK_GRAY)
+    end
+    local row_h = math.floor(58 * scale)
+    local rows_bottom = L.content_h - math.floor(176 * scale)
+    local per_page = math.max(1,
+        math.floor((rows_bottom - y) / row_h))
+    local pages = math.max(1, math.ceil(#choices / per_page))
+    if self.airport_select_page > pages then
+        self.airport_select_page = pages
+    end
+    local first = (self.airport_select_page - 1) * per_page + 1
+    local current = self:_airport_iata()
+    for i = first, math.min(#choices, first + per_page - 1) do
+        local airport = choices[i]
+        local rect = {
+            x = L.margin, y = y,
+            w = L.w - 2 * L.margin, h = row_h,
+        }
+        local code = airport.iata
+        self:_add_button(rect, function()
+            self:_select_airport(code)
+        end)
+        local label = string.format("%s%s  %s%s",
+            code == current and "● " or "", code,
+            airport.name or "",
+            airport.municipality
+                and ("（" .. airport.municipality .. "）") or "")
+        draw_fit(bb, label,
+            L.margin + math.floor(16 * scale),
+            y + math.floor(8 * scale),
+            L.w - 2 * L.margin - math.floor(32 * scale),
+            math.floor(19 * scale), code == current, BLACK)
+        bb:paintRect(L.margin,
+            y + row_h - math.floor(8 * scale),
+            L.w - 2 * L.margin, 1, LIGHT_GRAY)
+        y = y + row_h
+    end
+    if pages > 1 then
+        self:_paint_pager(bb, L, self.airport_select_page, pages,
+            function(page)
+                self.airport_select_page = page
+                UIManager:setDirty(self, "full")
+            end)
+    end
+    self:_draw_button(bb, L, {
+        x = L.margin,
+        y = L.content_h - math.floor(96 * scale),
+        w = math.floor(260 * scale),
+        h = math.floor(68 * scale),
+    }, "発着表へ戻る", false, function()
+        self.airport_view = "list"
+        UIManager:setDirty(self, "full")
+    end)
+end
+
+--------------------------------------------------------------------------
 -- セレクタ／プロファイル画面
 --------------------------------------------------------------------------
 
@@ -3897,6 +4723,25 @@ function Frame:_settings_rows()
             self:_sync_keep_awake()
             UIManager:setDirty(self, "full")
         end)
+    row("　空港発着の自動更新（10分ごと）",
+        st:get("airport_auto_refresh") and "ON" or "OFF",
+        function()
+            st:set("airport_auto_refresh",
+                not st:get("airport_auto_refresh"))
+            self:_schedule_airport_auto()
+            UIManager:setDirty(self, "full")
+        end)
+    row("　　AirLabsキー",
+        self:_airlabs_key() and "設定済み" or "未設定",
+        function()
+            UIManager:show(InfoMessage:new{
+                text = "airlabs.coで無料キーを取得し、"
+                    .. "koreader/settings/adsbradar/"
+                    .. "airlabs_key.txt へキーだけを書いて"
+                    .. "配置すること。未設定の間は空港タブが"
+                    .. "adsb.fi近傍推定で表示される。",
+            })
+        end)
     section("地図・キャッシュ")
     if self.map_update then
         local mu = self.map_update
@@ -4255,7 +5100,7 @@ function Frame:_paint_info(bb, L)
     end
     local lines = {
         "ADS-B Radar v" .. VERSION
-            .. "（adsbradar.koplugin、Phase 3）",
+            .. "（adsbradar.koplugin）",
         "ライセンス: MIT License",
         "Copyright (c) 2026 Tatsuki Yonezawa",
         "",
@@ -4272,11 +5117,17 @@ function Frame:_paint_info(bb, L)
         "　にだけ照会し、路線データは保存・",
         "　再配布しない。",
         airport_line,
+        "空港発着: AirLabs（利用者自身のキーで照会）。",
+        "　キー未設定時はadsb.fi近傍推定で、",
+        "　時刻表・遅延は分からない。",
+        "　AirLabsキー: "
+            .. (self:_airlabs_key() and "設定済み" or "未設定"),
         "表示は遅延・欠測を含む。航空管制・",
         "航法・安全判断には使わないこと。",
         "データ配置: koreader/settings/adsbradar/",
         "　profiles.json / settings.lua",
-        "　airports_jp.json / tiles/ / backgrounds/",
+        "　airports_jp.json / airlabs_key.txt",
+        "　tiles/ / backgrounds/",
         "地図は設定画面から更新するまで",
         "表示されない。",
         "データ取得状態: " .. self:_fetch_status_text(),
@@ -4415,6 +5266,8 @@ function Frame:close()
     if self.closed then return end
     self.closed = true
     self:_cancel_route_query(false)
+    self:_cancel_airport_auto()
+    self.airport_gen = self.airport_gen + 1
     if self.map_update then
         self.map_update.cancelled = true
     end
@@ -4431,6 +5284,8 @@ function Frame:onCloseWidget()
     -- close()を経ずにKOReaderが閉じた場合の後始末。
     self.closed = true
     self:_cancel_route_query(false)
+    self:_cancel_airport_auto()
+    self.airport_gen = self.airport_gen + 1
     if self.map_update then
         self.map_update.cancelled = true
     end

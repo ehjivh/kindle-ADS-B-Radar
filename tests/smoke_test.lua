@@ -247,6 +247,35 @@ package.preload["ssl.https"] = function()
             elseif req.url:find("adsbradar-v9.9.9.zip", 1, true) then
                 body = _G.update_zip_bytes
                 if not body then return nil, "no zip fixture" end
+            elseif req.url:find("airlabs.co", 1, true) then
+                _G.airlabs_requests =
+                    (_G.airlabs_requests or 0) + 1
+                if req.url:find("dep_iata=", 1, true) then
+                    body = '{"response":[{'
+                        .. '"airline_iata":"NH",'
+                        .. '"flight_iata":"NH123",'
+                        .. '"flight_icao":"ANA123",'
+                        .. '"dep_iata":"KIX","dep_terminal":"1",'
+                        .. '"dep_gate":"12",'
+                        .. '"dep_time":"2026-12-19 19:00",'
+                        .. '"dep_estimated":"2026-12-19 19:25",'
+                        .. '"dep_delayed":25,'
+                        .. '"arr_iata":"HND",'
+                        .. '"arr_time":"2026-12-19 20:10",'
+                        .. '"status":"scheduled"}]}'
+                else
+                    body = '{"response":[{'
+                        .. '"airline_iata":"JL",'
+                        .. '"flight_iata":"JL456",'
+                        .. '"dep_iata":"HND",'
+                        .. '"dep_time":"2026-12-19 16:00",'
+                        .. '"arr_iata":"KIX","arr_terminal":"1",'
+                        .. '"arr_gate":"9","arr_baggage":"2",'
+                        .. '"arr_time":"2026-12-19 17:10",'
+                        .. '"arr_actual":"2026-12-19 17:40",'
+                        .. '"arr_delayed":30,'
+                        .. '"status":"landed"}]}'
+                end
             elseif req.url:find("adsbdb.com", 1, true) then
                 _G.adsbdb_requests = (_G.adsbdb_requests or 0) + 1
                 body = '{"response":{"flightroute":{'
@@ -1221,6 +1250,185 @@ do
 end
 
 
+
+-- 空港タブ：キー無しは近傍推定、キー有りはAirLabs発着表。
+do
+    local function write_text(path, text)
+        local f = assert(io.open(path, "wb"))
+        f:write(text)
+        f:close()
+    end
+    local function text_seen(substr)
+        for _, d in ipairs(drawn_texts) do
+            if d.text:find(substr, 1, true) then return d end
+        end
+        return nil
+    end
+    local key_path =
+        "/tmp/adsb_smoke/settings/adsbradar/airlabs_key.txt"
+    os.remove(key_path)
+    frame.settings:set("airport_iata", "KIX")
+    frame.airport_cache = {}
+    -- 近傍推定用に、KIX近傍の降下接近・上昇離脱・地上機を置く。
+    -- adsb.fiモックは固定応答のため、分類結果を直接差し替えて
+    -- 描画とタップを確かめ、取得経路は別途呼ぶ。
+    frame:_on_tab("airport")
+    check("airport tab opens", frame.screen_id == "airport")
+    run_scheduled(20)
+    check("airport nearby mode without key",
+        frame.airport_mode == "nearby"
+        and frame.airport_state == "ok",
+        frame.airport_state)
+    frame.airport_cache["KIX"] = {
+        at = os.time(), mode = "nearby",
+        nearby = {
+            arr = { {
+                hex = "arr001", callsign = "ANA123",
+                lat = 34.43, lon = 135.30, ground = false,
+                alt_ft = 3000, gs_kt = 180,
+                baro_rate_fpm = -700, dist_km = 5.2,
+                nearby_category = "arr",
+            } },
+            dep = { {
+                hex = "dep001", callsign = "JAL456",
+                lat = 34.40, lon = 135.20, ground = false,
+                alt_ft = 6000, gs_kt = 280,
+                baro_rate_fpm = 1500, dist_km = 8.0,
+                nearby_category = "dep",
+            } },
+            ground = { {
+                hex = "gnd001", registration = "JA999A",
+                lat = 34.427, lon = 135.244, ground = true,
+                gs_kt = 10, dist_km = 0.5,
+                nearby_category = "ground",
+            } },
+        },
+    }
+    frame.airport_direction = "arr"
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport tab label drawn",
+        drawn_exact("空港") ~= nil)
+    check("airport nearby guidance",
+        text_seen("推定表示（APIキー未設定）") ~= nil
+        and text_seen("時刻表・遅延は分からない") ~= nil
+        and text_seen("airlabs_key.txt") ~= nil)
+    check("airport nearby arrival row",
+        text_seen("ANA123") ~= nil
+        and text_seen("到着推定") ~= nil
+        and text_seen("5.2 km") ~= nil)
+    -- 行タップで便詳細へ（追跡中機体として扱う）。
+    local row_button = nil
+    for _, b in ipairs(frame.buttons) do
+        if b.rect.y > 200 and b.rect.h == 52
+                and b.rect.w > 1000 then
+            row_button = b
+            break
+        end
+    end
+    check("airport nearby row button", row_button ~= nil)
+    if row_button then
+        row_button.action()
+        run_scheduled(20)
+        check("airport nearby tap opens flight",
+            frame.screen_id == "flight"
+            and frame.detail_ac ~= nil
+            and frame.detail_ac.hex == "arr001",
+            frame.screen_id)
+    end
+    -- キーを配置するとAirLabs方式へ切り替わる。
+    write_text(key_path, "  TESTKEY\n")
+    check("airlabs key read trimmed",
+        frame:_airlabs_key() == "TESTKEY")
+    frame:_on_tab("airport")
+    run_scheduled(20)
+    check("airport airlabs mode with key",
+        frame.airport_mode == "airlabs"
+        and frame.airport_state == "ok"
+        and _G.airlabs_requests == 2,
+        tostring(frame.airport_state) .. "/"
+            .. tostring(_G.airlabs_requests))
+    frame.airport_direction = "arr"
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport airlabs arrival row",
+        text_seen("AirLabs発着表") ~= nil
+        and text_seen("JL456") ~= nil
+        and text_seen("17:40") ~= nil
+        and text_seen("遅延 +30分") ~= nil
+        and text_seen("手荷物2") ~= nil)
+    check("airport key never drawn",
+        text_seen("TESTKEY") == nil)
+    -- キャッシュ内では再照会しない。
+    frame:_on_tab("radar")
+    frame:_on_tab("airport")
+    run_scheduled(20)
+    check("airport cache no requery",
+        _G.airlabs_requests == 2, _G.airlabs_requests)
+    -- 手動更新では再照会する。
+    frame:_fetch_airport(true)
+    run_scheduled(20)
+    check("airport manual update requeries",
+        _G.airlabs_requests == 4, _G.airlabs_requests)
+    -- 出発表示と行タップ要約（追跡中機体に一致しない便）。
+    frame.airport_direction = "dep"
+    frame.aircraft = {}
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport airlabs departure row",
+        text_seen("NH123") ~= nil
+        and text_seen("19:25") ~= nil
+        and text_seen("遅延 +25分") ~= nil)
+    local dep_button = nil
+    for _, b in ipairs(frame.buttons) do
+        if b.rect.y > 200 and b.rect.h == 52
+                and b.rect.w > 1000 then
+            dep_button = b
+            break
+        end
+    end
+    if dep_button then
+        dep_button.action()
+        local summary = shown[#shown]
+        check("airport row summary dialog",
+            summary ~= nil
+            and summary.text:find("NH123", 1, true) ~= nil
+            and summary.text:find("予定 19:00", 1, true) ~= nil
+            and summary.text:find("推定 19:25", 1, true) ~= nil,
+            summary and summary.text)
+    end
+    -- IATA入力の検証。
+    check("airport iata validation",
+        frame:_select_airport("xx") == false
+        and frame:_airport_iata() == "KIX")
+    check("airport iata select lowercase",
+        frame:_select_airport("hnd") == true
+        and frame:_airport_iata() == "HND")
+    run_scheduled(20)
+    frame.settings:set("airport_iata", "KIX")
+    -- 空港選択画面（検索付き一覧）。
+    frame.screen_id = "airport"
+    frame.airport_view = "select"
+    frame.airport_search = nil
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport selector paints",
+        text_seen("空港を選ぶ") ~= nil
+        and text_seen("KIX") ~= nil)
+    frame.airport_view = "list"
+    -- 設定行にキー有無だけが出る（キー自体は出ない）。
+    local key_row = nil
+    for _, row in ipairs(frame:_settings_rows()) do
+        if row.label and row.label:find("AirLabsキー", 1, true) then
+            key_row = row
+        end
+    end
+    check("settings airlabs key presence only",
+        key_row ~= nil and key_row.value == "設定済み")
+    os.remove(key_path)
+    frame:_on_tab("radar")
+end
+
 -- ダークモード：設定行で切り替え、全画面の地と文字が反転し、
 -- 背景スパンは階調の読み替えで描かれる。戻すと復元する。
 do
@@ -1267,6 +1475,21 @@ do
         end
     end
     check("dark map spans remapped", coast_white and water_dark)
+    frame.screen_id = "airport"
+    frame.airport_view = "list"
+    drawn_texts = {}
+    local dark_airport_bb = make_bb()
+    frame:paintTo(dark_airport_bb, 0, 0)
+    check("dark airport background black",
+        dark_airport_bb.rect_list[1].color == 0)
+    local dark_airport_white = false
+    for _, d in ipairs(drawn_texts) do
+        if d.fgcolor == 15
+                and d.text:find("空港発着", 1, true) then
+            dark_airport_white = true
+        end
+    end
+    check("dark airport text white", dark_airport_white)
     frame.screen_id = "settings"
     drawn_texts = {}
     local dark_settings_bb = make_bb()
