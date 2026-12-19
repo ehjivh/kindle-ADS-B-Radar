@@ -3589,13 +3589,10 @@ function Frame:_airlabs_key_path()
     return data_dir() .. "/airlabs_key.txt"
 end
 
--- APIキーを読む。未配置・空ならnil。値は表示にもログにも出さない。
+-- APIキーを読む。未配置・空・テンプレートのままならnil。
+-- 「#」コメント行は読み飛ばす。値は表示にもログにも出さない。
 function Frame:_airlabs_key()
-    local text = read_file(self:_airlabs_key_path())
-    if not text then return nil end
-    text = text:match("^%s*(.-)%s*$")
-    if text == "" then return nil end
-    return text
+    return AirLabs.parse_key(read_file(self:_airlabs_key_path()))
 end
 
 function Frame:_airport_iata()

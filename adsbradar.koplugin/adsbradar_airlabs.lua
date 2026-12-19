@@ -48,6 +48,30 @@ function AirLabs.normalize_iata(s)
     return s
 end
 
+-- キーファイル（airlabs_key.txt）の内容からAPIキーを取り出す。
+-- 空行と「#」で始まるコメント行は読み飛ばし、最初に現れた
+-- 空白を含まない行をキーとする。BOMと前後の空白、引用符は除く。
+-- テンプレート（airlabs_key.txt.template）をそのまま置いた場合は
+-- プレースホルダをキーと誤認しないようnilを返す。
+function AirLabs.parse_key(text)
+    if type(text) ~= "string" then return nil end
+    text = text:gsub("^\239\187\191", "")
+    for line in (text .. "\n"):gmatch("(.-)\n") do
+        local value = trim(line)
+        if value and value ~= "" and value:sub(1, 1) ~= "#" then
+            value = value:match("^\"(.-)\"$") or value
+            value = value:match("^'(.-)'$") or value
+            if value == "" or value:find("%s")
+                or value == "ここにAPIキーを貼る"
+                or value:lower():find("your[_%- ]?api[_%- ]?key") then
+                return nil
+            end
+            return value
+        end
+    end
+    return nil
+end
+
 -- 発着表のURL。directionは "dep"（出発）または "arr"（到着）。
 -- キーは呼び出し側から渡され、ここでは保持しない。
 function AirLabs.build_url(direction, iata, api_key)

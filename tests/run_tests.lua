@@ -885,6 +885,18 @@ do
         and AirLabs.normalize_iata("KIXX") == nil
         and AirLabs.normalize_iata("K1X") == nil
         and AirLabs.normalize_iata(nil) == nil)
+    check("airlabs key parse plain",
+        AirLabs.parse_key("abc123\n") == "abc123"
+        and AirLabs.parse_key("  abc123  \r\n") == "abc123")
+    check("airlabs key parse comments and bom",
+        AirLabs.parse_key("# コメント\n\nabc123\n") == "abc123"
+        and AirLabs.parse_key("\239\187\191abc123") == "abc123"
+        and AirLabs.parse_key("\"abc123\"") == "abc123")
+    check("airlabs key parse template placeholder",
+        AirLabs.parse_key("# 説明\nここにAPIキーを貼る\n") == nil
+        and AirLabs.parse_key("") == nil
+        and AirLabs.parse_key(nil) == nil
+        and AirLabs.parse_key("# コメントだけ\n") == nil)
     local dep_url = AirLabs.build_url("dep", "kix", "KEY123")
     check("airlabs dep url", dep_url ==
         "https://airlabs.co/api/v9/schedules?dep_iata=KIX"
