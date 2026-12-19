@@ -830,6 +830,173 @@ check("info section after cache total same page",
     tostring(cache_label and cache_label.y) .. "/"
         .. tostring(info_section and info_section.y))
 
+-- 設定行の右端値整列、ページ送りの高さ統一、明るさ行、
+-- 出典・利用条件の折り返しと重なり解消（v1.2.4）。
+do
+    local function mock_w(d)
+        return math.floor(#d.text * d.size * 0.4)
+    end
+    local function button_rect_for(text)
+        local d = drawn_exact(text)
+        if not d then return nil end
+        for _, b in ipairs(frame.buttons) do
+            if d.x >= b.rect.x and d.x < b.rect.x + b.rect.w
+                    and d.y >= b.rect.y
+                    and d.y < b.rect.y + b.rect.h then
+                return b.rect
+            end
+        end
+        return nil
+    end
+    -- 右端値はすべて同じ右端（1396）に揃う。
+    local aligned, seen = true, 0
+    for _, d in ipairs(drawn_texts) do
+        if (d.text == "ON" or d.text == "OFF"
+                or d.text == "開く" or d.text == "実行"
+                or d.text == "v1.2.4") and d.y < 920 then
+            seen = seen + 1
+            if d.x + mock_w(d) ~= 1396 then aligned = false end
+        end
+    end
+    check("settings values right aligned",
+        aligned and seen >= 5, seen)
+    local prev_rect = button_rect_for("前へ")
+    frame.settings_page = 1
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local next_rect = button_rect_for("次へ")
+    check("settings pager heights equal",
+        prev_rect ~= nil and next_rect ~= nil
+        and prev_rect.h == next_rect.h
+        and prev_rect.y == next_rect.y,
+        tostring(prev_rect and prev_rect.h) .. "/"
+            .. tostring(next_rect and next_rect.h))
+    -- 明るさ：電源デバイスが使えない環境では無効表示。
+    frame.settings_page = 2
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("brightness disabled without frontlight",
+        drawn_exact("　明るさ") ~= nil
+        and drawn_exact("利用不可") ~= nil)
+    -- 電源デバイスを差し替え、左右タップと上下限を確かめる。
+    local DeviceMock = require("device")
+    local orig_power = DeviceMock.getPowerDevice
+    local fl = { intensity = 12 }
+    DeviceMock.getPowerDevice = function()
+        return {
+            getCapacity = function() return 80 end,
+            isCharging = function() return true end,
+            frontlightIntensity = function()
+                return fl.intensity end,
+            fl_min_intensity = 0, fl_max_intensity = 24,
+            setIntensity = function(_, v) fl.intensity = v end,
+        }
+    end
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local blabel = drawn_exact("　明るさ")
+    check("brightness percent shown",
+        blabel ~= nil and drawn_exact("50%") ~= nil)
+    frame:onTap({ pos = { x = 1200, y = blabel.y + 2 } })
+    check("brightness right tap brightens",
+        fl.intensity == 14, fl.intensity)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("brightness percent follows actual",
+        drawn_exact("58%") ~= nil)
+    frame:onTap({ pos = { x = 200, y = blabel.y + 2 } })
+    check("brightness left tap dims",
+        fl.intensity == 12, fl.intensity)
+    fl.intensity = 24
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    frame:onTap({ pos = { x = 1200, y = blabel.y + 2 } })
+    check("brightness stops at max", fl.intensity == 24,
+        fl.intensity)
+    fl.intensity = 0
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    frame:onTap({ pos = { x = 200, y = blabel.y + 2 } })
+    check("brightness stops at min", fl.intensity == 0,
+        fl.intensity)
+    check("brightness not persisted",
+        settings_store.brightness == nil
+        and frame.settings:get("brightness") == nil)
+    DeviceMock.getPowerDevice = orig_power
+
+    -- 出典・利用条件：全ページを通して行が重ならず、パスが
+    -- 左ペイン内に収まり、省略記号が出ないこと。
+    frame.screen_id = "info"
+    frame.info_page = 1
+    local all_left, pages_seen = {}, 0
+    local overlap, intrusion, ellipsis = false, false, false
+    local back_gap, pager_h_equal = false, true
+    for _ = 1, 4 do
+        drawn_texts = {}
+        frame:paintTo(make_bb(), 0, 0)
+        pages_seen = frame.info_page
+        local left = {}
+        for _, d in ipairs(drawn_texts) do
+            if d.y < 904 and d.x < 880
+                    and d.text ~= "出典・利用条件" then
+                left[#left + 1] = d
+                all_left[#all_left + 1] = d.text
+            end
+            if d.y < 1000 and d.text:find("…", 1, true)
+                    and not d.text:find("取得中", 1, true) then
+                ellipsis = d.text
+            end
+        end
+        table.sort(left, function(a, b) return a.y < b.y end)
+        for i = 2, #left do
+            if left[i].y - left[i - 1].y < left[i - 1].size then
+                overlap = true
+            end
+        end
+        for _, d in ipairs(left) do
+            if d.x + mock_w(d) > 857 then intrusion = true end
+        end
+        local status = nil
+        for _, d in ipairs(drawn_texts) do
+            if d.text:find("データ取得状態", 1, true) then
+                status = d
+            end
+        end
+        local back_rect = button_rect_for("設定へ戻る")
+        if back_rect and status
+                and status.y + status.size < back_rect.y
+                and back_rect.y + back_rect.h <= 1000 - 16 then
+            back_gap = true
+        end
+        local next_text = drawn_exact("次へ")
+        if not next_text then break end
+        local nr = button_rect_for("次へ")
+        if not nr or not back_rect or nr.h ~= back_rect.h
+                or nr.y ~= back_rect.y then
+            pager_h_equal = false
+        end
+        frame:onTap({ pos = {
+            x = next_text.x + 2, y = next_text.y + 2 } })
+    end
+    local joined = table.concat(all_left, ""):gsub(" ", "")
+    check("info left pane paged", pages_seen >= 2, pages_seen)
+    check("info lines do not overlap", not overlap)
+    check("info path wraps within left pane",
+        not intrusion and joined:find(
+            "/tmp/adsb_smoke/settings/adsbradar/"
+                .. "airports_jp.json", 1, true) ~= nil)
+    check("info three blocks present",
+        joined:find("出典・ライセンス", 1, true) ~= nil
+        and joined:find("API・データ注記", 1, true) ~= nil
+        and joined:find("配置パス", 1, true) ~= nil)
+    check("info no ellipsis truncation", not ellipsis, ellipsis)
+    check("info back status tab gaps",
+        back_gap and pager_h_equal)
+    frame.screen_id = "settings"
+    frame.settings_page = 2
+    frame.info_page = 1
+end
+
 -- 非ブロッキング照会：偽トランスポートで成功・中止・離脱を確かめる。
 do
     local body = '{"response":{"flightroute":{'

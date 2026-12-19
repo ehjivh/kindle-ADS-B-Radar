@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.3（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.4（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.2.3"
+local VERSION = "1.2.4"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -356,13 +356,19 @@ local function draw_fit(bb, text, x, y, max_w, size, bold, color)
         x, y, size, bold, color)
 end
 
--- 表のセル用。省略記号は端末フォントに無く文字化けするため
--- 使わず、収まるまで字を少しずつ小さくして全文を描く。
-local function draw_cell(bb, text, x, y, max_w, size, bold, color)
+-- 省略記号は端末フォントに無く文字化けするため使わず、
+-- max_wに収まる文字サイズを求める（下限11）。
+local function fit_font_size(text, max_w, size, bold)
     local s = size
     while s > 11 and text_dimen(text, s, bold).w > max_w do
         s = s - 1
     end
+    return s
+end
+
+-- 表のセル用。収まるまで字を少しずつ小さくして全文を描く。
+local function draw_cell(bb, text, x, y, max_w, size, bold, color)
+    local s = fit_font_size(text, max_w, size, bold)
     return draw_text(bb, text, x, y, s, bold, color)
 end
 
@@ -440,6 +446,103 @@ local function wrap_text(text, size, bold, max_w, max_lines)
         return kept
     end
     return split
+end
+
+-- 出典・利用条件の本文用折り返し。省略記号は使わず全文を
+-- 残す。パスは「/」の直後で改行できるよう、英数字の区間と
+-- 後続のスラッシュを1トークンとし、日本語は1文字ずつ扱う。
+-- 先頭の字下げは継続行にも付ける。1トークン自体が幅を
+-- 超える場合だけ、そのトークンを文字単位で割る。
+local function wrap_info_text(text, size, bold, max_w)
+    local prefix = ""
+    local rest = text
+    local full_space = "\227\128\128" -- 全角スペース
+    while rest:sub(1, #full_space) == full_space do
+        prefix = prefix .. full_space
+        rest = rest:sub(#full_space + 1)
+    end
+    local ascii_prefix = rest:match("^ +")
+    if ascii_prefix then
+        prefix = prefix .. ascii_prefix
+        rest = rest:sub(#ascii_prefix + 1)
+    end
+    if rest == "" then return { prefix } end
+
+    local function utf8_len(b)
+        if b < 0x80 then return 1 end
+        if b >= 0xF0 then return 4 end
+        if b >= 0xE0 then return 3 end
+        if b >= 0xC0 then return 2 end
+        return 1
+    end
+    local function char_at(s, i)
+        local len = utf8_len(s:byte(i))
+        return s:sub(i, i + len - 1), i + len
+    end
+
+    local tokens = {}
+    local i = 1
+    while i <= #rest do
+        local ch, nxt = char_at(rest, i)
+        if ch:match("^[%w_%.%-]$") then
+            local j = i
+            while j <= #rest do
+                local c, after = char_at(rest, j)
+                if not c:match("^[%w_%.%-]$") then break end
+                j = after
+            end
+            local token = rest:sub(i, j - 1)
+            -- スラッシュは区間の末尾に付け、改行位置を
+            -- パスの区切り直後へ寄せる。
+            if rest:sub(j, j) == "/" then
+                token = token .. "/"
+                j = j + 1
+            end
+            tokens[#tokens + 1] = token
+            i = j
+        else
+            tokens[#tokens + 1] = ch
+            i = nxt
+        end
+    end
+
+    local lines = {}
+    local cur = prefix
+    local function flush()
+        lines[#lines + 1] = cur:gsub(" +$", "")
+        cur = prefix
+    end
+    for _, token in ipairs(tokens) do
+        if token == " " and cur == prefix then
+            -- 行頭の半角スペースは字下げと重なるため落とす。
+        elseif text_dimen(cur .. token, size, bold).w <= max_w then
+            cur = cur .. token
+        else
+            if cur ~= prefix then flush() end
+            if token == " " then
+                -- 次行の先頭へ半角スペースを持ち越さない。
+            elseif text_dimen(cur .. token, size, bold).w
+                    <= max_w then
+                cur = cur .. token
+            else
+                -- 長いファイル名等は文字単位で割る。
+                local j = 1
+                while j <= #token do
+                    local ch, nxt = char_at(token, j)
+                    if cur ~= prefix and text_dimen(
+                            cur .. ch, size, bold).w > max_w then
+                        flush()
+                    end
+                    cur = cur .. ch
+                    j = nxt
+                end
+            end
+        end
+    end
+    if cur ~= prefix or #lines == 0 then
+        lines[#lines + 1] = cur:gsub(" +$", "")
+    end
+    return lines
 end
 
 -- 縁取り付きで文字を描く。背景地図の上に不透明な地を
@@ -700,6 +803,59 @@ local function battery_info()
     return capacity, charging
 end
 
+-- フロントライトの実値。端末全体の設定であるため、値は
+-- プラグイン側へ保存せず、表示のたびに実値を読む
+-- （astroframeの電源デバイス経由の実装を参考にした）。
+-- 使えない環境ではnilを返し、設定行を無効表示にする。
+local function frontlight_state()
+    local ok, state = pcall(function()
+        local powerd = Device:getPowerDevice()
+        if not powerd or not powerd.setIntensity then
+            return nil
+        end
+        local cur = nil
+        if powerd.frontlightIntensity then
+            cur = powerd:frontlightIntensity()
+        end
+        if cur == nil then cur = powerd.fl_intensity end
+        local min_v = powerd.fl_min_intensity
+            or powerd.min_intensity or 0
+        local max_v = powerd.fl_max_intensity
+            or powerd.max_intensity or 24
+        cur = tonumber(cur)
+        min_v = tonumber(min_v)
+        max_v = tonumber(max_v)
+        if not cur or not min_v or not max_v
+                or max_v <= min_v then
+            return nil
+        end
+        cur = math.max(min_v, math.min(max_v, cur))
+        return {
+            powerd = powerd, cur = cur,
+            min = min_v, max = max_v,
+            percent = math.floor(
+                (cur - min_v) / (max_v - min_v) * 100 + 0.5),
+        }
+    end)
+    if not ok then return nil end
+    return state
+end
+
+-- 明るさを1段変える。dirは-1（暗く）または1（明るく）。
+-- 上下限ではそれ以上変わらない。保存はしない。
+local function frontlight_adjust(dir)
+    local state = frontlight_state()
+    if not state then return nil end
+    local step = math.max(1, math.floor(
+        (state.max - state.min) / 12 + 0.5))
+    local nxt = math.max(state.min, math.min(state.max,
+        state.cur + dir * step))
+    if nxt ~= state.cur then
+        pcall(function() state.powerd:setIntensity(nxt) end)
+    end
+    return frontlight_state()
+end
+
 --------------------------------------------------------------------------
 -- フレームウィジェット
 --------------------------------------------------------------------------
@@ -760,6 +916,7 @@ function Frame:init()
     self.airport_gen = 0 -- 空港切替・離脱で進み、遅れた結果を捨てる
     self.airport_query_count = 0 -- セッション内のAirLabs照会数
     self.airport_auto_task = nil
+    self.info_page = 1 -- 出典・利用条件の左ペインのページ
     self.notice = nil
     self.notice_seq = 0
     self.notice_task = nil
@@ -4939,9 +5096,13 @@ function Frame:_paint_pager(bb, L, page, pages, on_page,
             { x = L.margin, y = y, w = btn_w, h = btn_h },
             "前へ", false, function() on_page(page - 1) end)
     end
+    -- ページ表示はボタンと同じ高さの中央へ実寸で揃える。
+    local page_size = math.floor(26 * L.scale)
+    local page_dimen = text_dimen(
+        page .. " / " .. pages, page_size, false)
     draw_text_centered(bb, page .. " / " .. pages, L.w / 2,
-        y + math.floor((btn_h - 26 * L.scale) / 2),
-        math.floor(26 * L.scale), false, DARK_GRAY)
+        y + math.floor((btn_h - page_dimen.h) / 2),
+        page_size, false, DARK_GRAY)
     if page < pages then
         self:_draw_button(bb, L,
             { x = L.w - L.margin - btn_w, y = y, w = btn_w, h = btn_h },
@@ -5200,9 +5361,10 @@ function Frame:_settings_rows()
             section = text, page_break_before = page_break,
         }
     end
-    local function row(label, value, action)
+    local function row(label, value, action, kind)
         rows[#rows + 1] = {
             label = label, value = value, action = action,
+            kind = kind,
         }
     end
     section("空域")
@@ -5291,6 +5453,19 @@ function Frame:_settings_rows()
             self:_sync_keep_awake()
             UIManager:setDirty(self, "full")
         end)
+    -- 明るさは端末全体の設定のため保存せず、実値を表示して
+    -- その場で変える。行の左側で暗く、右側で明るくする。
+    local fl = frontlight_state()
+    row("　明るさ",
+        fl and (fl.percent .. "%") or "利用不可",
+        fl and function(x, _, rect)
+            local dir = 1
+            if x and rect and x < rect.x + rect.w / 2 then
+                dir = -1
+            end
+            frontlight_adjust(dir)
+            UIManager:setDirty(self, "full")
+        end or nil, "brightness")
     row("　AirLabs API を使う",
         self:_airport_api_enabled() and "ON" or "OFF",
         function()
@@ -5383,9 +5558,115 @@ function Frame:_settings_rows()
     end)
     row("　出典・利用条件", "開く", function()
         self.screen_id = "info"
+        self.info_page = 1
         UIManager:setDirty(self, "full")
     end)
     return rows
+end
+
+-- 設定系の行描画（設定画面とキャッシュ詳細で共通）。
+-- 配色は従来どおりとし、見出し・ラベル・値の垂直位置と
+-- 右端値の整列だけを揃える。ラベルは値と重ならない幅へ
+-- 字を小さくして全文を描き、省略記号は使わない。
+function Frame:_paint_setting_rows(bb, L, rows, y, row_h,
+        text_size, section_size)
+    local scale = L.scale
+    local gap = math.floor((row_h >= math.floor(54 * scale)
+        and 8 or 6) * scale)
+    local content_h = row_h - gap
+    local function centered_y(size, bold)
+        local h = text_dimen("あ", size, bold).h
+        return y + math.max(0,
+            math.floor((content_h - h) / 2))
+    end
+    local left_x = L.margin + math.floor(16 * scale)
+    local right_edge = L.w - L.margin
+        - math.floor(16 * scale)
+    for _, row in ipairs(rows) do
+        -- 箱で囲わず下線のみ。文字は下線より十分上に置く。
+        local underline_y = y + row_h - gap
+        if row.section then
+            draw_text(bb, row.section, L.margin,
+                centered_y(section_size, true),
+                section_size, true, DARK_GRAY)
+            bb:paintRect(L.margin, underline_y,
+                L.w - 2 * L.margin, 2, GRAY)
+        else
+            local rect = {
+                x = L.margin, y = y,
+                w = L.w - 2 * L.margin, h = row_h,
+            }
+            if row.action then
+                self:_add_button(rect, row.action)
+            end
+            local value = row.value or ""
+            local value_size = fit_font_size(value,
+                math.floor((L.w - 2 * L.margin) * 0.52),
+                text_size, true)
+            local vd = text_dimen(value, value_size, true)
+            local value_x = right_edge - vd.w
+            if row.kind == "brightness" then
+                local fl = frontlight_state()
+                local label_color = fl and BLACK or DARK_GRAY
+                draw_cell(bb, row.label, left_x,
+                    centered_y(text_size, false),
+                    math.floor(150 * scale),
+                    text_size, false, label_color)
+                -- 左端が暗く右端が明るいスライダー状のバー。
+                -- 左側タップで暗く、右側タップで明るくする。
+                local bar_left = L.margin
+                    + math.floor(220 * scale)
+                local bar_right = value_x
+                    - math.floor(52 * scale)
+                local bar_w = math.max(
+                    math.floor(80 * scale), bar_right - bar_left)
+                local bar_h = math.max(10,
+                    math.floor(14 * scale))
+                local bar_y = y + math.floor(
+                    (content_h - bar_h) / 2)
+                local sign_size = text_size
+                local sign_y = centered_y(sign_size, true)
+                draw_text_centered(bb, "-",
+                    bar_left - math.floor(24 * scale),
+                    sign_y, sign_size, true, label_color)
+                draw_text_centered(bb, "+",
+                    bar_left + bar_w + math.floor(24 * scale),
+                    sign_y, sign_size, true, label_color)
+                local border = fl and GRAY or LIGHT_GRAY
+                bb:paintRect(bar_left, bar_y, bar_w, 2, border)
+                bb:paintRect(bar_left, bar_y + bar_h - 2,
+                    bar_w, 2, border)
+                bb:paintRect(bar_left, bar_y, 2, bar_h, border)
+                bb:paintRect(bar_left + bar_w - 2, bar_y,
+                    2, bar_h, border)
+                if fl then
+                    local fill_w = math.floor(
+                        (bar_w - 4) * fl.percent / 100)
+                    if fill_w > 0 then
+                        bb:paintRect(bar_left + 2, bar_y + 2,
+                            fill_w, bar_h - 4, BLACK)
+                    end
+                end
+                draw_text(bb, value, value_x,
+                    centered_y(value_size, true),
+                    value_size, true, label_color)
+            else
+                local label_max = value_x - left_x
+                    - math.floor(16 * scale)
+                draw_cell(bb, row.label, left_x,
+                    centered_y(text_size, false),
+                    math.max(math.floor(80 * scale), label_max),
+                    text_size, false, BLACK)
+                draw_text(bb, value, value_x,
+                    centered_y(value_size, true),
+                    value_size, true, BLACK)
+            end
+            bb:paintRect(L.margin, underline_y,
+                L.w - 2 * L.margin, 1, LIGHT_GRAY)
+        end
+        y = y + row_h
+    end
+    return y
 end
 
 function Frame:_paint_settings(bb, L)
@@ -5398,11 +5679,15 @@ function Frame:_paint_settings(bb, L)
     -- ため改ページせず、行数が多いページは行高と文字を詰めて
     -- 同一ページに収める（切り詰めや重なりはしない）。
     -- ページ送りの上端から余白を空けた範囲へ収める。
-    local avail_h = L.content_h
-        - math.floor(64 * scale) - math.floor(16 * scale)
-        - math.floor(12 * scale) - y0
+    -- ページ送りの高さは設定系で56px相当に統一する。
+    local pager_h = math.floor(56 * scale)
+    local pager_y = L.content_h - pager_h
+        - math.floor(16 * scale)
+    local avail_h = pager_y - math.floor(12 * scale) - y0
     local max_row_h = math.floor(60 * scale)
-    local min_row_h = math.floor(40 * scale)
+    -- 明るさ行の追加後も2ページ目（19行）が通知表示時まで
+    -- 同一ページに収まるよう、最小行高は38px相当とする。
+    local min_row_h = math.floor(38 * scale)
     -- まず改ページ指定だけで章のまとまりへ分ける。
     local segments = { {} }
     for _, row in ipairs(rows) do
@@ -5447,50 +5732,19 @@ function Frame:_paint_settings(bb, L)
     local row_h = math.min(max_row_h,
         math.floor(avail_h / math.max(1, #page_rows)))
     local compact = row_h < math.floor(54 * scale)
+    local very_compact = row_h < math.floor(44 * scale)
     local text_size = math.floor(
-        (compact and 16 or 19) * scale)
+        (very_compact and 15 or compact and 16 or 19) * scale)
     local section_size = math.floor(
-        (compact and 15 or 18) * scale)
-    local text_dy = math.floor((compact and 4 or 6) * scale)
-    local y = y0
-    for _, row in ipairs(page_rows) do
-        -- 箱で囲わず下線のみ。文字は下線より十分上に置く。
-        local underline_y = y + row_h
-            - math.floor((compact and 6 or 8) * scale)
-        if row.section then
-            draw_text(bb, row.section, L.margin,
-                y + text_dy, section_size, true, DARK_GRAY)
-            bb:paintRect(L.margin, underline_y,
-                L.w - 2 * L.margin, 2, GRAY)
-        else
-            local rect = {
-                x = L.margin, y = y,
-                w = L.w - 2 * L.margin, h = row_h,
-            }
-            if row.action then
-                self:_add_button(rect, row.action)
-            end
-            draw_fit(bb, row.label,
-                L.margin + math.floor(16 * scale),
-                y + text_dy,
-                math.floor((L.w - 2 * L.margin) * 0.62),
-                text_size, false, BLACK)
-            local value = row.value or ""
-            local vd = text_dimen(value, text_size, true)
-            draw_text(bb, value,
-                L.w - L.margin - math.floor(16 * scale) - vd.w,
-                y + text_dy, text_size, true, BLACK)
-            bb:paintRect(L.margin, underline_y,
-                L.w - 2 * L.margin, 1, LIGHT_GRAY)
-        end
-        y = y + row_h
-    end
+        (very_compact and 14 or compact and 15 or 18) * scale)
+    self:_paint_setting_rows(bb, L, page_rows, y0, row_h,
+        text_size, section_size)
     if pages > 1 then
         self:_paint_pager(bb, L, self.settings_page, pages,
             function(page)
                 self.settings_page = page
                 UIManager:setDirty(self, "full")
-            end)
+            end, pager_y, pager_h)
     end
 end
 
@@ -5556,58 +5810,34 @@ function Frame:_paint_cache(bb, L)
     local scale = L.scale
     local row_h = math.floor(60 * scale)
     local rows = self:_cache_rows()
+    -- 「設定へ戻る」とページ送りが重ならないよう、ページ送りは
+    -- 戻るボタンの行より上に置き、行はその上までに収める。
+    local back_y = L.content_h - math.floor(96 * scale)
+    local pager_h = math.floor(56 * scale)
+    local pager_y = back_y - pager_h - math.floor(16 * scale)
     local per_page = math.max(1, math.floor(
-        (L.content_h - y0 - math.floor(170 * scale)) / row_h))
+        (pager_y - math.floor(12 * scale) - y0) / row_h))
     local pages = math.max(1, math.ceil(#rows / per_page))
     self.cache_page = self.cache_page or 1
     if self.cache_page > pages then
         self.cache_page = pages
     end
-    local y = y0
-    local text_size = math.floor(19 * scale)
+    local page_rows = {}
     local first = (self.cache_page - 1) * per_page + 1
     for i = first, math.min(#rows, first + per_page - 1) do
-        local row = rows[i]
-        local underline_y = y + row_h - math.floor(8 * scale)
-        if row.section then
-            draw_text(bb, row.section, L.margin,
-                y + math.floor(6 * scale),
-                math.floor(18 * scale), true, DARK_GRAY)
-            bb:paintRect(L.margin, underline_y,
-                L.w - 2 * L.margin, 2, GRAY)
-        else
-            local rect = {
-                x = L.margin, y = y,
-                w = L.w - 2 * L.margin, h = row_h,
-            }
-            if row.action then
-                self:_add_button(rect, row.action)
-            end
-            draw_fit(bb, row.label,
-                L.margin + math.floor(16 * scale),
-                y + math.floor(6 * scale),
-                math.floor((L.w - 2 * L.margin) * 0.62),
-                text_size, false, BLACK)
-            local value = row.value or ""
-            local vd = text_dimen(value, text_size, true)
-            draw_text(bb, value,
-                L.w - L.margin - math.floor(16 * scale) - vd.w,
-                y + math.floor(6 * scale),
-                text_size, true, BLACK)
-            bb:paintRect(L.margin, underline_y,
-                L.w - 2 * L.margin, 1, LIGHT_GRAY)
-        end
-        y = y + row_h
+        page_rows[#page_rows + 1] = rows[i]
     end
+    self:_paint_setting_rows(bb, L, page_rows, y0, row_h,
+        math.floor(19 * scale), math.floor(18 * scale))
     if pages > 1 then
         self:_paint_pager(bb, L, self.cache_page, pages,
             function(page)
                 self.cache_page = page
                 UIManager:setDirty(self, "full")
-            end)
+            end, pager_y, pager_h)
     end
     local back_rect = {
-        x = L.margin, y = L.content_h - math.floor(96 * scale),
+        x = L.margin, y = back_y,
         w = math.floor(260 * scale), h = math.floor(68 * scale),
     }
     self:_draw_button(bb, L, back_rect, "設定へ戻る", false,
@@ -5717,6 +5947,7 @@ function Frame:_paint_info(bb, L)
     local scale = L.scale
     -- 左側：出典と利用条件。右側：端末情報
     -- （星空フォトフレームの設定画面を参考にした構成）。
+    -- 配色は従来どおりとし、折り返し・行間・余白だけを直す。
     local info_w = math.floor(500 * scale)
     local info_x = L.w - L.margin - info_w
     local left_w = info_x - L.margin - math.floor(56 * scale)
@@ -5729,117 +5960,212 @@ function Frame:_paint_info(bb, L)
     else
         airport_line = airport_line .. " 未配置のため未表示"
     end
-    local lines = {
+    local license_lines = {
         "ADS-B Radar v" .. VERSION
             .. "（adsbradar.koplugin）",
         "ライセンス: MIT License",
         "Copyright (c) 2026 Tatsuki Yonezawa",
-        "",
-        "地図: 国土地理院 最適化ベクトルタイルを",
-        "　加工して表示",
-        "航空機: adsb.fi Open Data",
-        "　（個人・非商用利用のみ）",
-        "　出典表示と取得間隔の制限を守ること。",
-        "　商用利用や施設での公開展示には",
-        "　使わないこと。",
+        "地図: 国土地理院 最適化ベクトルタイルを加工して表示",
+        "航空機: adsb.fi Open Data（個人・非商用利用のみ）",
+        "　出典表示と取得間隔の制限を守ること。"
+            .. "商用利用や施設での公開展示には使わないこと。",
         "推定経路: adsbdb.com",
-        "　コールサインからの推定。実際の飛行と",
-        "　異なる場合がある。便詳細と、空港タブ",
-        "　近傍推定の表示中ページの行について",
-        "　照会し、路線データは保存・再配布しない。",
+        "　コールサインからの推定。実際の飛行と異なる場合が"
+            .. "ある。便詳細と、空港タブ近傍推定の表示中ページの"
+            .. "行について照会し、路線データは保存・再配布しない。",
         airport_line,
-        "空港発着: AirLabs（利用者自身のキーで照会）。",
-        "　キー未設定時とAPI利用OFF時はadsb.fi",
-        "　近傍推定で、時刻表・遅延は分からない。",
-        "　AirLabsキー: "
-            .. (self:_airlabs_key() and "設定済み" or "未設定")
-            .. "／API利用: "
-            .. (self:_airport_api_enabled() and "ON" or "OFF"),
-        "表示は遅延・欠測を含む。航空管制・",
-        "航法・安全判断には使わないこと。",
-        "データ配置: koreader/settings/adsbradar/",
-        "　profiles.json / settings.lua",
-        "　airports_jp.json / airlabs_key.txt",
-        "　tiles/ / backgrounds/",
-        "地図は設定画面から更新するまで",
-        "表示されない。",
-        "データ取得状態: " .. self:_fetch_status_text(),
-    }
-    -- 空港JSONの期待配置先をフルパスで示し、配置場所と
-    -- ファイル名を照合できるようにする。
-    local size = math.floor(17 * scale)
-    local path_lines = wrap_text(
+        -- 空港JSONの期待配置先をフルパスで示し、配置場所と
+        -- ファイル名を照合できるようにする。パスはスラッシュ
+        -- 単位で折り返し、右ペインへ侵入させない。
         "　期待配置先: " .. self:_airports_path(),
-        size, false, left_w, 3)
-    local insert_at = nil
-    for i, line in ipairs(lines) do
-        if line == airport_line then
-            insert_at = i
-            break
-        end
+    }
+    if self.airports_state ~= "ready" then
+        local names = list_dir(data_dir())
+        table.sort(names)
+        license_lines[#license_lines + 1] = "　フォルダ内: "
+            .. (#names > 0 and table.concat(names, ", ")
+                or "（空）")
+            .. "／診断: airports_diag.txt"
     end
-    if insert_at then
-        for i = #path_lines, 1, -1 do
-            table.insert(lines, insert_at + 1, path_lines[i])
+    -- 本文は3ブロックに整理し、左ペイン内でページ送りする。
+    -- 出典・利用条件の文面は落とさない。
+    local blocks = {
+        { title = "出典・ライセンス", lines = license_lines },
+        { title = "API・データ注記", lines = {
+            "空港発着: AirLabs（利用者自身のキーで照会）。",
+            "　キー未設定時とAPI利用OFF時はadsb.fi近傍推定で、"
+                .. "時刻表・遅延は分からない。",
+            "　AirLabsキー: "
+                .. (self:_airlabs_key() and "設定済み" or "未設定")
+                .. "／API利用: "
+                .. (self:_airport_api_enabled()
+                    and "ON" or "OFF"),
+            "表示は遅延・欠測を含む。航空管制・航法・安全判断には"
+                .. "使わないこと。",
+        } },
+        { title = "配置パス", lines = {
+            "データ配置: koreader/settings/adsbradar/",
+            "　profiles.json / settings.lua",
+            "　airports_jp.json / airlabs_key.txt",
+            "　tiles/ / backgrounds/",
+            "地図は設定画面から更新するまで表示されない。",
+        } },
+    }
+    local size = math.floor(17 * scale)
+    local font_h = text_dimen("あ", size, false).h
+    -- 行間は文字実寸の1.5倍以上とし、行同士を重ねない。
+    local line_h = math.max(math.floor(30 * scale),
+        math.ceil(font_h * 1.5))
+    -- 下部は「設定へ戻る」と左ペインのページ送りの行、その上に
+    -- データ取得状態の行を固定し、本文とは領域を分ける。
+    local back_h = math.floor(68 * scale)
+    local back_y = L.content_h - math.floor(96 * scale)
+    local status_lines = wrap_info_text(
+        "データ取得状態: " .. self:_fetch_status_text(),
+        size, false, left_w)
+    local status_y = back_y - math.floor(16 * scale)
+        - #status_lines * line_h
+    local body_bottom = status_y - math.floor(16 * scale)
+    local per_page = math.max(1,
+        math.floor((body_bottom - y) / line_h))
+
+    local display = {}
+    for bi, block in ipairs(blocks) do
+        if bi > 1 then
+            display[#display + 1] = { text = "", blank = true }
         end
-        if self.airports_state ~= "ready" then
-            local names = list_dir(data_dir())
-            table.sort(names)
-            local summary = "　フォルダ内: "
-                .. (#names > 0 and table.concat(names, ", ")
-                    or "（空）")
-                .. "／診断: airports_diag.txt"
-            local diag_lines = wrap_text(
-                summary, size, false, left_w, 3)
-            for i = #diag_lines, 1, -1 do
-                table.insert(lines,
-                    insert_at + 1 + #path_lines, diag_lines[i])
+        display[#display + 1] = {
+            text = block.title, bold = true, heading = true,
+        }
+        for _, line in ipairs(block.lines) do
+            for _, wrapped in ipairs(wrap_info_text(
+                    line, size, false, left_w)) do
+                display[#display + 1] = { text = wrapped }
             end
         end
     end
-    local ly = y
-    for _, line in ipairs(lines) do
-        if line ~= "" then
-            draw_fit(bb, line, L.margin, ly, left_w,
-                size, false, BLACK)
+    -- ページ分割。見出しだけがページ末尾に残らないようにする。
+    local pages_list = {}
+    local page = {}
+    local i = 1
+    while i <= #display do
+        local line = display[i]
+        if line.blank and #page == 0 then
+            i = i + 1
+        elseif #page >= per_page then
+            pages_list[#pages_list + 1] = page
+            page = {}
+        elseif line.heading and #page > 0
+                and #page + 2 > per_page then
+            pages_list[#pages_list + 1] = page
+            page = {}
+        else
+            page[#page + 1] = line
+            i = i + 1
         end
-        ly = ly + math.floor(27 * scale)
     end
+    if #page > 0 or #pages_list == 0 then
+        pages_list[#pages_list + 1] = page
+    end
+    local pages = #pages_list
+    self.info_page = self.info_page or 1
+    if self.info_page > pages then self.info_page = pages end
+    if self.info_page < 1 then self.info_page = 1 end
+    local ly = y
+    for _, line in ipairs(pages_list[self.info_page]) do
+        if line.text ~= "" then
+            -- 折り返し済みのため切り詰めずそのまま描く。
+            draw_text(bb, line.text, L.margin, ly,
+                size, line.bold, BLACK)
+        end
+        ly = ly + line_h
+    end
+    local sy = status_y
+    for _, line in ipairs(status_lines) do
+        draw_text(bb, line, L.margin, sy, size, false, BLACK)
+        sy = sy + line_h
+    end
+
     -- 右側の端末情報パネル。縦線で区切り、項目名を左、
-    -- 値を右に寄せる。
+    -- 値を右に寄せる。内容は従来どおりとし、項目数が多い
+    -- 場合だけ行間と字を詰めて戻るボタンの行と重ねない。
     bb:paintRect(info_x - math.floor(28 * scale), y,
-        2, L.content_h - y - math.floor(120 * scale), GRAY)
+        2, back_y - math.floor(16 * scale) - y, GRAY)
     local iy = y
     draw_text_centered(bb, "端末情報",
         info_x + math.floor(info_w / 2), iy,
         math.floor(20 * scale), true, BLACK)
     iy = iy + math.floor(52 * scale)
+    local device_lines = self:_device_info()
     local info_size = math.floor(15 * scale)
-    for _, line in ipairs(self:_device_info()) do
-        draw_text(bb, line.label, info_x, iy,
-            info_size, false, DARK_GRAY)
-        local vd = text_dimen(line.value, info_size, false)
-        if vd.w > info_w * 0.62 then
-            draw_fit(bb, line.value,
-                info_x + math.floor(info_w * 0.38), iy,
-                math.floor(info_w * 0.62), info_size,
-                false, BLACK)
-        else
-            draw_text(bb, line.value,
-                info_x + info_w - vd.w, iy,
-                info_size, false, BLACK)
-        end
-        iy = iy + math.floor(48 * scale)
+    local avail_h = back_y - math.floor(16 * scale) - iy
+    while info_size > 11 and #device_lines > 0
+            and math.floor(avail_h / #device_lines)
+                < text_dimen("あ", info_size, false).h
+                    + math.floor(10 * scale) do
+        info_size = info_size - 1
     end
+    local info_row_h = #device_lines > 0
+        and math.min(math.floor(48 * scale),
+            math.floor(avail_h / #device_lines))
+        or math.floor(48 * scale)
+    for _, line in ipairs(device_lines) do
+        local label_w = math.floor(info_w * 0.38)
+        local value_w = info_w - label_w
+        local label_size = fit_font_size(
+            line.label, label_w, info_size, false)
+        draw_text(bb, line.label, info_x, iy,
+            label_size, false, DARK_GRAY)
+        local value_size = fit_font_size(
+            line.value, value_w, info_size, false)
+        local vd = text_dimen(line.value, value_size, false)
+        draw_text(bb, line.value, info_x + info_w - vd.w, iy,
+            value_size, false, BLACK)
+        iy = iy + info_row_h
+    end
+
     local back_rect = {
-        x = L.margin, y = L.content_h - math.floor(96 * scale),
-        w = math.floor(260 * scale), h = math.floor(68 * scale),
+        x = L.margin, y = back_y,
+        w = math.floor(260 * scale), h = back_h,
     }
     self:_draw_button(bb, L, back_rect, "設定へ戻る", false,
         function()
             self.screen_id = "settings"
             UIManager:setDirty(self, "full")
         end)
+    if pages > 1 then
+        -- 左ペインのページ送りは戻るボタンと同じ行・同じ高さ。
+        local pager_w = math.floor(140 * scale)
+        local prev_rect = {
+            x = L.margin + math.floor(284 * scale), y = back_y,
+            w = pager_w, h = back_h,
+        }
+        local next_rect = {
+            x = L.margin + left_w - pager_w, y = back_y,
+            w = pager_w, h = back_h,
+        }
+        if self.info_page > 1 then
+            self:_draw_button(bb, L, prev_rect, "前へ", false,
+                function()
+                    self.info_page = self.info_page - 1
+                    UIManager:setDirty(self, "full")
+                end)
+        end
+        local page_text = self.info_page .. " / " .. pages
+        local page_size = math.floor(22 * scale)
+        local page_dimen = text_dimen(page_text, page_size, false)
+        draw_text_centered(bb, page_text,
+            (prev_rect.x + prev_rect.w + next_rect.x) / 2,
+            back_y + math.floor((back_h - page_dimen.h) / 2),
+            page_size, false, DARK_GRAY)
+        if self.info_page < pages then
+            self:_draw_button(bb, L, next_rect, "次へ", false,
+                function()
+                    self.info_page = self.info_page + 1
+                    UIManager:setDirty(self, "full")
+                end)
+        end
+    end
 end
 
 --------------------------------------------------------------------------
@@ -5851,7 +6177,9 @@ function Frame:onTap(ges)
     for i = #self.buttons, 1, -1 do
         local button = self.buttons[i]
         if in_rect(x, y, button.rect) then
-            button.action()
+            -- 明るさ行のように左右で動作が変わる行のため、
+            -- タップ座標と行矩形も渡す（不要な行は無視する）。
+            button.action(x, y, button.rect)
             return true
         end
     end
