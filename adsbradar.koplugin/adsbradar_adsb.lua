@@ -41,6 +41,17 @@ local function trim(s)
     return s
 end
 
+-- コールサインの正規化。adsb.fiはコールサインが無い機体に
+-- "@@@@@@@@" のようなプレースホルダを返すことがあるため、
+-- "@" と空白を取り除き、残らなければコールサイン無しとする。
+-- "@@@ABC123 " のような埋め草付きも実コールサインだけを残す。
+function Adsb.clean_callsign(s)
+    if type(s) ~= "string" then return nil end
+    s = s:gsub("[@%s]", "")
+    if s == "" then return nil end
+    return s
+end
+
 -- adsb.fiの生の航空機レコード1件を正規化する。位置のない
 -- レコードではnilを返す（プロットしない、仕様書5.3）。
 function Adsb.normalize(raw)
@@ -54,7 +65,7 @@ function Adsb.normalize(raw)
     end
     return {
         hex = trim(raw.hex) or "?",
-        callsign = trim(raw.flight),
+        callsign = Adsb.clean_callsign(raw.flight),
         registration = trim(raw.r),
         type_code = trim(raw.t),
         lat = lat, lon = lon,
@@ -112,7 +123,8 @@ end
 -- ラベル3段：コールサイン（または登録番号／16進アドレス）、高度、速度。
 -- 単位："ftkt"（既定）または"metric"。
 function Adsb.label_lines(ac, units)
-    local name = ac.callsign or ac.registration or ac.hex
+    local name = Adsb.clean_callsign(ac.callsign)
+        or ac.registration or ac.hex
     local parts = { name }
     if ac.ground then
         parts[#parts + 1] = "GND"

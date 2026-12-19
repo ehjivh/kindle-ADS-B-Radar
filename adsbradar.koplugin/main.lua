@@ -1,15 +1,16 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――Phase 3（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.0.0完成系（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
 キャッシュする。航空機データはadsb.fiから取得する
 （個人・非商用利用のみ。施設での公開展示には使わない）。
 
-Phase 3の範囲：プロファイル、地図更新（差分確認と容量上限）、
+機能：プロファイル、地図更新（差分確認と容量上限）、
 レーダー、便詳細（高度履歴スパークラインとadsbdb推定経路）、
 空港・滑走路オーバーレイ（利用者が配置したOurAirports抽出JSON）、
-キャッシュ管理、GitHub Releasesによる自己更新、設定。
+キャッシュ管理、GitHub Releasesによる自己更新、ダークモード、設定。
+Phase 4（ISS等）は実装しない。
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -45,23 +46,63 @@ local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
 
 local Screen = Device.screen
-local VERSION = "0.3.2"
+local VERSION = "1.0.0"
 
-local BLACK = Blitbuffer.COLOR_BLACK
-local WHITE = Blitbuffer.COLOR_WHITE
-local GRAY = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_DARK_GRAY or BLACK
-local LIGHT_GRAY = Blitbuffer.COLOR_LIGHT_GRAY or GRAY
-local DARK_GRAY = Blitbuffer.COLOR_DARK_GRAY or GRAY
+-- 色は描画のたびに参照される変数で持つ。ダークモードでは
+-- 前景（BLACK）と背景（WHITE）、薄い灰と濃い灰を入れ替える
+-- だけで全画面が反転する。GRAYは中間階調のため共通である。
+local COLOR_BLACK = Blitbuffer.COLOR_BLACK
+local COLOR_WHITE = Blitbuffer.COLOR_WHITE
+local COLOR_GRAY = Blitbuffer.COLOR_GRAY
+    or Blitbuffer.COLOR_DARK_GRAY or COLOR_BLACK
+local COLOR_LIGHT_GRAY = Blitbuffer.COLOR_LIGHT_GRAY or COLOR_GRAY
+local COLOR_DARK_GRAY = Blitbuffer.COLOR_DARK_GRAY or COLOR_GRAY
+local BLACK = COLOR_BLACK
+local WHITE = COLOR_WHITE
+local GRAY = COLOR_GRAY
+local LIGHT_GRAY = COLOR_LIGHT_GRAY
+local DARK_GRAY = COLOR_DARK_GRAY
+local DARK_MODE = false
 
--- 4ビット階調（0=黒〜15=白）からBlitbufferの色への変換。名前付き
--- 定数は使用する階調を覆い、それ以外は最も近い名前付き階調へ
--- 落とす。正確な濃淡は本質的ではない。
-local GRAY4 = {
-    [0] = BLACK, [4] = DARK_GRAY, [6] = DARK_GRAY, [8] = GRAY,
-    [9] = GRAY, [10] = LIGHT_GRAY, [12] = LIGHT_GRAY, [15] = WHITE,
+local function apply_palette(dark)
+    DARK_MODE = dark and true or false
+    if DARK_MODE then
+        BLACK = COLOR_WHITE
+        WHITE = COLOR_BLACK
+        LIGHT_GRAY = COLOR_DARK_GRAY
+        DARK_GRAY = COLOR_LIGHT_GRAY
+    else
+        BLACK = COLOR_BLACK
+        WHITE = COLOR_WHITE
+        LIGHT_GRAY = COLOR_LIGHT_GRAY
+        DARK_GRAY = COLOR_DARK_GRAY
+    end
+    GRAY = COLOR_GRAY
+end
+
+-- 4ビット階調（0=黒〜15=白）からBlitbufferの色への変換。
+-- 背景スパンは階調値で保存されるため、ダークモードでは
+-- 描画時に明暗を読み替える（再生成は不要）。水域の塗り
+-- （12）は黒地よりわずかに明るい濃灰、海岸線（4）は白、
+-- 道路（10）は中灰、鉄道（6）は薄灰として黒地で判読できる
+-- 濃淡にする。
+local GRAY4_LIGHT = {
+    [0] = COLOR_BLACK, [4] = COLOR_DARK_GRAY,
+    [6] = COLOR_DARK_GRAY, [8] = COLOR_GRAY,
+    [9] = COLOR_GRAY, [10] = COLOR_LIGHT_GRAY,
+    [12] = COLOR_LIGHT_GRAY, [15] = COLOR_WHITE,
+}
+local GRAY4_DARK = {
+    [0] = COLOR_WHITE, [4] = COLOR_WHITE,
+    [6] = COLOR_LIGHT_GRAY, [8] = COLOR_GRAY,
+    [9] = COLOR_GRAY, [10] = COLOR_GRAY,
+    [12] = COLOR_DARK_GRAY, [15] = COLOR_BLACK,
 }
 local function gray4_color(g)
-    return GRAY4[g] or GRAY
+    if DARK_MODE then
+        return GRAY4_DARK[g] or COLOR_GRAY
+    end
+    return GRAY4_LIGHT[g] or COLOR_GRAY
 end
 
 local RANGES = Projection.RANGES_KM
@@ -76,6 +117,7 @@ local DEFAULTS = {
     write_back_range = true,
     max_labels = 20,
     show_ground = true,
+    dark_mode = false,
     show_airports = true, -- 空港データ配置時のみ効く
     units = "ftkt", -- または"metric"
     layer_water = "auto", -- auto／on／off
@@ -348,9 +390,9 @@ local function wrap_text(text, size, bold, max_w, max_lines)
     return split
 end
 
--- 白い縁取り付きで文字を描く。背景地図の上に不透明な白地を
--- 敷かず、字形の周囲だけを白く抜くため、地図の線が文字の
--- 隙間から見える（2026-12-19実機確認）。白文字のウィジェットは
+-- 縁取り付きで文字を描く。背景地図の上に不透明な地を
+-- 敷かず、字形の周囲だけを背景色で抜くため、地図の線が文字の
+-- 隙間から見える（2026-12-19実機確認）。縁取り色のウィジェットは
 -- 1行につき1個作って斜め4方向へずらして描き、最後に本色を
 -- 重ねる。strong時は上下左右も加えた8方向で縁を太くする。
 local function draw_text_halo(bb, text, x, y, size, bold, color,
@@ -622,6 +664,7 @@ function Frame:init()
         w = Screen:getWidth(), h = Screen:getHeight(),
     }
     self.settings = Settings:new()
+    apply_palette(self.settings:get("dark_mode"))
     self.closed = false
     self.timers = {}
     self.buttons = {}
@@ -2868,7 +2911,7 @@ function Frame:_paint_radar_panel(bb, L)
     y = y + 3 * (btn_h + math.floor(14 * scale))
         + math.floor(10 * scale)
     local fetch_rect = { x = x, y = y, w = w, h = btn_h }
-    self:_draw_button(bb, L, fetch_rect, "今すぐ取得", false,
+    self:_draw_button(bb, L, fetch_rect, "更新", false,
         function() self:_fetch_now() end)
     y = y + btn_h + math.floor(28 * scale)
     -- 選択中航空機の概要。1回目のタップで選択、同じ機体への
@@ -2924,7 +2967,9 @@ function Frame:_paint_radar_panel(bb, L)
     -- 「閉じる」の真上に右寄せで置く（2026-12-19実機確認）。
     -- 白地は敷かず、白い縁取りのみで描く。
     local attr_size = math.floor(13 * scale)
-    local attr_y = L.content_h - math.floor(56 * scale)
+    -- クレジットは「閉じる」タブの真上から少しだけ上げる
+    -- （ダークモードでも同じ位置）。
+    local attr_y = L.content_h - math.floor(68 * scale)
     local credit1 = "地図: 国土地理院 最適化ベクトルタイル（加工）"
     local credit2 = "航空機: adsb.fi Open Data"
     draw_text_halo(bb, credit1,
@@ -3234,7 +3279,8 @@ function Frame:_paint_flight(bb, L)
             break
         end
     end
-    local name = ac.callsign or ac.registration or ac.hex
+    local name = Adsb.clean_callsign(ac.callsign)
+        or ac.registration or ac.hex
     local title = "便詳細：" .. name
     if not present then
         title = title .. "（信号消失）"
@@ -3278,7 +3324,8 @@ function Frame:_paint_flight(bb, L)
             age and tostring(age) or "不明")
     end
     local rows = {
-        { "コールサイン", ac.callsign or "不明" },
+        { "コールサイン", Adsb.clean_callsign(ac.callsign)
+                or "不明" },
         { "ICAOアドレス", ac.hex },
         { "登録番号", ac.registration or "不明" },
         { "機種", ac.type_code or "不明" },
@@ -3315,7 +3362,9 @@ function Frame:_paint_flight(bb, L)
     local rx = L.margin + left_w + math.floor(48 * scale)
     local rw = L.w - rx - L.margin
     local spark_y = y
-    draw_text(bb, "高度履歴", rx, spark_y,
+    -- 見出しはグラフ枠から離して少し上へ置く（実機確認）。
+    draw_text(bb, "高度履歴", rx,
+        spark_y - math.floor(10 * scale),
         math.floor(20 * scale), true, BLACK)
     spark_y = spark_y + math.floor(40 * scale)
     local spark_h = math.floor(250 * scale)
@@ -3357,11 +3406,11 @@ function Frame:_paint_flight(bb, L)
         end
         draw_text(bb, "最高 " .. axis_alt(spark.max_alt),
             rx + math.floor(10 * scale),
-            spark_y + math.floor(8 * scale),
+            spark_y + math.floor(4 * scale),
             math.floor(15 * scale), false, DARK_GRAY)
         draw_text(bb, "最低 " .. axis_alt(spark.min_alt),
             rx + math.floor(10 * scale),
-            spark_y + spark_h - math.floor(36 * scale),
+            spark_y + spark_h - math.floor(40 * scale),
             math.floor(15 * scale), false, DARK_GRAY)
         local span_min = math.max(1,
             math.floor((spark.t1 - spark.t0) / 60 + 0.5))
@@ -3774,6 +3823,22 @@ function Frame:_settings_rows()
             UIManager:setDirty(self, "full")
         end)
     section("表示")
+    row("　ダークモード",
+        st:get("dark_mode") and "ON" or "OFF", function()
+            local dark = not st:get("dark_mode")
+            st:set("dark_mode", dark)
+            apply_palette(dark)
+            -- 背景のオフスクリーンは旧パレットで焼かれている
+            -- ため捨てる。スパンは階調値のまま描画時に
+            -- 読み替えるので、背景の再生成は不要である。
+            if self.bg and self.bg.bb then
+                if self.bg.bb.free then
+                    pcall(function() self.bg.bb:free() end)
+                end
+                self.bg.bb = nil
+            end
+            UIManager:setDirty(self, "full")
+        end)
     row("　ラベル最大数", tostring(st:get("max_labels")),
         function()
             st:set("max_labels", cycle_value(

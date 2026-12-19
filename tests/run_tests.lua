@@ -802,6 +802,39 @@ do
         and Background.parse_key(nil) == nil)
 end
 
+
+--------------------------------------------------------------------------
+-- コールサインのプレースホルダ正規化
+--------------------------------------------------------------------------
+
+do
+    check("callsign placeholder only",
+        Adsb.clean_callsign("@@@@@@@@") == nil)
+    check("callsign padded placeholder",
+        Adsb.clean_callsign("@@@ABC123 ") == "ABC123")
+    check("callsign spaces only",
+        Adsb.clean_callsign("        ") == nil)
+    check("callsign normal kept",
+        Adsb.clean_callsign(" ANA123 ") == "ANA123")
+    local ac = Adsb.normalize({
+        hex = "86abcd", flight = "@@@@@@@@", r = "JA123A",
+        lat = 34.5, lon = 135.5,
+    })
+    check("normalize placeholder to nil",
+        ac ~= nil and ac.callsign == nil)
+    check("label falls back to registration",
+        Adsb.label_lines(ac, "ftkt")[1] == "JA123A")
+    local ac2 = Adsb.normalize({
+        hex = "86abcd", flight = "@@@@@@@@",
+        lat = 34.5, lon = 135.5,
+    })
+    check("label falls back to hex",
+        Adsb.label_lines(ac2, "ftkt")[1] == "86abcd")
+    check("route query rejects placeholder",
+        Route.usable_callsign("@@@@@@@@") == nil
+        and Route.build_url("@@@@@@@@") == nil)
+end
+
 print(string.format("passed %d, failed %d", passed, failed))
 for _, name in ipairs(failures) do
     print("FAIL: " .. name)

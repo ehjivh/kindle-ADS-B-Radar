@@ -1220,6 +1220,73 @@ do
     _G.github_release_mode = "none"
 end
 
+
+-- ダークモード：設定行で切り替え、全画面の地と文字が反転し、
+-- 背景スパンは階調の読み替えで描かれる。戻すと復元する。
+do
+    local function dark_row_action()
+        for _, row in ipairs(frame:_settings_rows()) do
+            if row.label and row.label:find("ダークモード", 1, true) then
+                return row.action
+            end
+        end
+    end
+    check("dark mode row exists", dark_row_action() ~= nil)
+    dark_row_action()()
+    check("dark mode setting persisted",
+        frame.settings:get("dark_mode") == true)
+    -- 背景スパンを用意してレーダーを描く。
+    frame.bg = { key = "dark-test", size = 200, spans = {
+        { x = 0, y = 0, w = 50, g = 4 },   -- 海岸線
+        { x = 0, y = 2, w = 50, g = 12 },  -- 水域の塗り
+    } }
+    frame.bg_state = "ready"
+    frame.screen_id = "radar"
+    drawn_texts = {}
+    local dark_bb = make_bb()
+    frame:paintTo(dark_bb, 0, 0)
+    check("dark radar background black",
+        dark_bb.rect_list[1].color == 0,
+        dark_bb.rect_list[1].color)
+    local has_white_text, has_update, has_old = false, false, false
+    for _, d in ipairs(drawn_texts) do
+        if d.fgcolor == 15 then has_white_text = true end
+        if d.text == "更新" then has_update = true end
+        if d.text == "今すぐ取得" then has_old = true end
+    end
+    check("dark radar text white", has_white_text)
+    check("fetch button renamed to update",
+        has_update and not has_old)
+    local coast_white, water_dark = false, false
+    for _, r in ipairs(dark_bb.rect_list) do
+        if r.w == 50 and r.h == 1 and r.color == 15 then
+            coast_white = true
+        end
+        if r.w == 50 and r.h == 1 and r.color == 4 then
+            water_dark = true
+        end
+    end
+    check("dark map spans remapped", coast_white and water_dark)
+    frame.screen_id = "settings"
+    drawn_texts = {}
+    local dark_settings_bb = make_bb()
+    frame:paintTo(dark_settings_bb, 0, 0)
+    check("dark settings background black",
+        dark_settings_bb.rect_list[1].color == 0)
+    -- 戻すとライトへ復元する。
+    dark_row_action()()
+    check("dark mode off persisted",
+        frame.settings:get("dark_mode") == false)
+    frame.screen_id = "radar"
+    local light_bb = make_bb()
+    frame:paintTo(light_bb, 0, 0)
+    check("light restored background white",
+        light_bb.rect_list[1].color == 15,
+        light_bb.rect_list[1].color)
+    frame.bg = nil
+    frame.bg_state = "none"
+end
+
 -- 閉じるは確認画面を挟み、キャンセルで留まる。
 frame:_on_tab("close")
 local close_confirm = shown[#shown]
