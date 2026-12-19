@@ -1357,8 +1357,14 @@ do
         and text_seen("airlabs_key.txt") ~= nil)
     check("airport nearby arrival row",
         text_seen("ANA123") ~= nil
-        and text_seen("到着推定") ~= nil
-        and text_seen("5.2 km") ~= nil)
+        and text_seen("5.2 km") ~= nil
+        and text_seen("3000 ft") ~= nil
+        and text_seen("180 kt") ~= nil)
+    check("airport nearby row no category or vertical rate",
+        text_seen("到着推定") == nil
+        and text_seen("出発推定") == nil
+        and text_seen("ft/min") == nil
+        and text_seen("昇降率") == nil)
     -- 行タップで便詳細へ（追跡中機体として扱う）。
     local row_button = nil
     for _, b in ipairs(frame.buttons) do
@@ -1467,7 +1473,272 @@ do
     end
     check("settings airlabs key presence only",
         key_row ~= nil and key_row.value == "設定済み")
+    local function api_row()
+        for _, row in ipairs(frame:_settings_rows()) do
+            if row.label and row.label:find(
+                    "AirLabs API を使う", 1, true) then
+                return row
+            end
+        end
+    end
+    check("settings airlabs api toggle default on",
+        api_row() ~= nil and api_row().value == "ON"
+        and frame:_airport_api_enabled())
+    local requests_before_off = _G.airlabs_requests
+    api_row().action()
+    check("settings airlabs api toggle off",
+        api_row().value == "OFF"
+        and not frame:_airport_api_enabled())
+    frame.settings:set("airport_iata", "KIX")
+    frame:_on_tab("airport")
+    run_scheduled(20)
+    check("airport nearby when api off despite key",
+        frame.airport_mode == "nearby"
+        and frame.airport_state == "ok"
+        and _G.airlabs_requests == requests_before_off,
+        tostring(frame.airport_state) .. "/"
+            .. tostring(_G.airlabs_requests))
+    frame.airport_direction = "arr"
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("airport api off guidance wording",
+        text_seen("推定表示（API利用OFF）") ~= nil
+        and text_seen("APIキー未設定") == nil
+        and text_seen("AirLabs API を使う") ~= nil)
+    api_row().action()
+    check("settings airlabs api toggle back on",
+        api_row().value == "ON"
+        and frame:_airport_api_enabled())
+    frame:_on_tab("airport")
+    run_scheduled(20)
+    check("airport airlabs again when api on",
+        frame.airport_mode == "airlabs"
+        and frame.airport_state == "ok"
+        and _G.airlabs_requests == requests_before_off + 2,
+        tostring(frame.airport_state) .. "/"
+            .. tostring(_G.airlabs_requests))
     os.remove(key_path)
+    frame:_on_tab("radar")
+end
+
+-- 近傍推定の行経路：表示中ページ分だけを1件ずつ順に照会し、
+-- 出発・到着IATAを表示する。区分と昇降率は表示しない。
+do
+    local function text_seen(substr)
+        for _, d in ipairs(drawn_texts) do
+            if d.text:find(substr, 1, true) then return d end
+        end
+        return nil
+    end
+    local function route_body(dep, arr)
+        return '{"response":{"flightroute":{'
+            .. '"origin":{"iata_code":"' .. dep .. '"},'
+            .. '"destination":{"iata_code":"' .. arr .. '"}}}}'
+    end
+    local function fake_route_factory(state)
+        return function(host, port)
+            state.active = (state.active or 0) + 1
+            state.max_active = math.max(
+                state.max_active or 0, state.active)
+            local conn = { sent = false, closed = false }
+            function conn:connect_step() return "done" end
+            function conn:handshake_step() return "done" end
+            function conn:send_step(data)
+                conn.cs = data:match(
+                    "/v0/callsign/([%w%-]+)")
+                state.requests[#state.requests + 1] = conn.cs
+                state.conns[conn.cs] = conn
+                return "done"
+            end
+            function conn:receive_step()
+                if state.deliver == false then
+                    return "wait"
+                end
+                if conn.sent then return "closed" end
+                conn.sent = true
+                local body = state.bodies[conn.cs]
+                    or '{"response":"unknown callsign"}'
+                return "data", "HTTP/1.1 200 OK\r\n"
+                    .. "Content-Length: " .. #body
+                    .. "\r\n\r\n" .. body
+            end
+            function conn:close()
+                if not conn.closed then
+                    conn.closed = true
+                    state.active = state.active - 1
+                end
+            end
+            return conn
+        end
+    end
+    local function set_nearby(arr, dep)
+        frame:_cancel_route_query(false)
+        frame.settings:set("airport_iata", "KIX")
+        frame.airport_cache["KIX"] = {
+            at = os.time(), mode = "nearby",
+            nearby = {
+                arr = arr, dep = dep or {}, ground = {},
+            },
+        }
+        frame.screen_id = "airport"
+        frame.airport_view = "list"
+        frame.airport_direction = "arr"
+        frame.airport_page = 1
+        frame.airport_state = "ok"
+        frame.airport_mode = "nearby"
+    end
+    local function nearby_ac(hex, callsign, category)
+        return {
+            hex = hex, callsign = callsign,
+            lat = 34.43, lon = 135.30, ground = false,
+            alt_ft = 3000, gs_kt = 180,
+            baro_rate_fpm = -700, dist_km = 5.2,
+            nearby_category = category or "arr",
+        }
+    end
+
+    -- 順次照会・重複とコールサイン無しの除外・経路不明。
+    frame.route_cache["ANA901"] = nil
+    frame.route_cache["JAL902"] = nil
+    frame.route_async_broken = false
+    local state = {
+        requests = {}, conns = {}, deliver = true,
+        bodies = { ANA901 = route_body("HND", "KIX") },
+    }
+    frame.route_transport_factory = fake_route_factory(state)
+    local no_callsign = nearby_ac("gnd901", nil)
+    no_callsign.registration = "JA111A"
+    set_nearby({
+        nearby_ac("arr901", "ANA901"),
+        nearby_ac("arr902", "JAL902"),
+        nearby_ac("arr903", "ANA901"),
+        no_callsign,
+    }, { nearby_ac("dep901", "ANA901", "dep") })
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("nearby route pending shown",
+        text_seen("照会中") ~= nil)
+    run_scheduled(100)
+    check("nearby route queried page sequentially",
+        #state.requests == 2
+        and state.requests[1] == "ANA901"
+        and state.requests[2] == "JAL902"
+        and state.max_active == 1,
+        table.concat(state.requests, ","))
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("nearby route iata pair shown",
+        text_seen("HND → KIX") ~= nil
+        and text_seen("経路不明") ~= nil
+        and text_seen("—") ~= nil
+        and text_seen("JA111A") ~= nil)
+    check("nearby route row no category or vertical rate",
+        text_seen("到着推定") == nil
+        and text_seen("出発推定") == nil
+        and text_seen("ft/min") == nil)
+    check("nearby route unknown cached",
+        frame.route_cache["JAL902"] ~= nil
+        and frame.route_cache["JAL902"].route == nil)
+    -- 再描画ではキャッシュで再照会しない。
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    run_scheduled(100)
+    check("nearby route cache no requery",
+        #state.requests == 2, #state.requests)
+    -- 方向を替えても、既知のコールサインは即座に埋まる。
+    frame.airport_direction = "dep"
+    frame.airport_page = 1
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    run_scheduled(100)
+    check("nearby route shared cache across directions",
+        #state.requests == 2
+        and text_seen("HND → KIX") ~= nil,
+        #state.requests)
+
+    -- ページ変更で未完了のキューを中止し、新ページ分だけ照会する。
+    local many = {}
+    for i = 1, 30 do
+        many[i] = nearby_ac(
+            string.format("pg%03d", i),
+            string.format("PG%03d", i))
+    end
+    local page_state = {
+        requests = {}, conns = {}, deliver = false,
+        bodies = {},
+    }
+    frame.route_transport_factory =
+        fake_route_factory(page_state)
+    set_nearby(many)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    run_scheduled(100)
+    check("nearby route page queue waiting",
+        #page_state.requests == 1
+        and frame.route_job ~= nil
+        and frame.route_job.cs == "PG001",
+        table.concat(page_state.requests, ","))
+    local next_text = drawn_exact("次へ")
+    check("nearby route pager present", next_text ~= nil)
+    if next_text then
+        frame:onTap({ pos = {
+            x = next_text.x + 2, y = next_text.y + 2 } })
+    end
+    check("nearby route page changed",
+        frame.airport_page == 2, frame.airport_page)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    run_scheduled(100)
+    check("nearby route page change cancels queue",
+        #page_state.requests == 2
+        and page_state.requests[2] ~= "PG001"
+        and page_state.conns["PG001"].closed == true
+        and frame.route_job ~= nil
+        and frame.route_job.cs == page_state.requests[2],
+        table.concat(page_state.requests, ","))
+    frame:_cancel_route_query(false)
+
+    -- 非ブロッキング照会が使えない場合は行では照会せず「—」
+    -- とし、同期照会は行タップで便詳細を開いたときだけ行う。
+    frame.route_cache["SYN901"] = nil
+    frame.route_async_broken = false
+    frame.route_transport_factory = function() return nil end
+    local sync_before = _G.adsbdb_requests
+    set_nearby({ nearby_ac("syn901", "SYN901") })
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    run_scheduled(20)
+    check("nearby route sync fallback does not query rows",
+        _G.adsbdb_requests == sync_before
+        and frame.route_async_broken == true
+        and frame.route_cache["SYN901"] == nil,
+        _G.adsbdb_requests)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("nearby route sync fallback shows dash",
+        text_seen("—") ~= nil
+        and text_seen("経路不明") == nil
+        and text_seen("照会中") == nil)
+    local row_button = nil
+    for _, b in ipairs(frame.buttons) do
+        if b.rect.y > 200 and b.rect.h == 52
+                and b.rect.w > 1000 then
+            row_button = b
+            break
+        end
+    end
+    check("nearby route sync fallback row button",
+        row_button ~= nil)
+    if row_button then
+        row_button.action()
+        run_scheduled(20)
+        check("nearby route sync query on tap only",
+            frame.screen_id == "flight"
+            and _G.adsbdb_requests == sync_before + 1,
+            _G.adsbdb_requests)
+    end
+    frame.route_transport_factory = nil
+    frame.route_async_broken = false
     frame:_on_tab("radar")
 end
 

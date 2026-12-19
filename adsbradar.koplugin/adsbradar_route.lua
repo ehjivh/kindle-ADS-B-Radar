@@ -1,6 +1,7 @@
 --[[--
-adsbdb.comのコールサイン検索による推定経路（仕様書6.2）。
-便詳細画面を開いたときにだけ照会し、全機体への一括照会はしない。
+adsbdb.comのコールサイン検索による推定経路（仕様書6.2、6.4）。
+照会は便詳細画面を開いたときと、空港タブ近傍推定で表示中の
+ページの行について1件ずつ順に行う。全機体への一括照会はしない。
 結果はコールサインからの推定であり、実際の飛行と異なる場合が
 ある。路線データは複製・再配布せず、ディスクへも保存しない。
 純Luaであり、実際のHTTPSリクエストとJSONデコードはmain.lua側に
@@ -88,6 +89,19 @@ function Route.airport_text(airport)
     end
     if #parts == 0 then return "不明" end
     return table.concat(parts, " / ")
+end
+
+-- 近傍推定の行に表示する「出発IATA → 到着IATA」。
+-- 片方だけ欠けた場合は欠けた側を「—」とし、両方欠けた場合と
+-- 経路自体が無い場合はnilを返す（呼び出し側が「経路不明」等の
+-- 表示を決める）。4文字レターコードは表示しない。
+function Route.iata_pair_text(route)
+    if type(route) ~= "table" then return nil end
+    local dep = route.origin and trim(route.origin.iata) or nil
+    local arr = route.destination
+        and trim(route.destination.iata) or nil
+    if not dep and not arr then return nil end
+    return (dep or "—") .. " → " .. (arr or "—")
 end
 
 --------------------------------------------------------------------------

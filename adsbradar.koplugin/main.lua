@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.1（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.2（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,7 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.1.1"
+local VERSION = "1.1.2"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -140,6 +140,7 @@ local DEFAULTS = {
     interval_battery = 60,
     power_mode = "auto", -- mains／battery／auto
     airport_iata = "KIX", -- 空港タブの選択空港
+    airport_api_enabled = true, -- AirLabs API利用（OFFで近傍推定）
     airport_auto_refresh = false, -- 空港タブ表示中の自動更新
 }
 
@@ -260,7 +261,11 @@ function Settings:new()
     setmetatable(o, self)
     for k, v in pairs(DEFAULTS) do
         local saved = o.store:readSetting(k)
-        o.data[k] = saved ~= nil and saved or v
+        if saved ~= nil then
+            o.data[k] = saved
+        else
+            o.data[k] = v
+        end
     end
     return o
 end
@@ -700,6 +705,10 @@ function Frame:init()
     self.route_state = nil -- {callsign=, status=, route=}
     self.route_job = nil -- 実行中の非ブロッキング照会
     self.route_gen = 0 -- 中止・画面離脱で進み、遅れた結果を捨てる
+    self.route_async_broken = false -- 非ブロッキング照会が使えないと判明
+    self.nearby_route_queue = nil -- 近傍推定の行経路照会キュー
+    self.nearby_route_sig = nil -- 照会済み・照会中の表示ページの署名
+    self.nearby_route_unavailable = false -- 行では照会しない状態
     self.fetched_at = nil
     self.fetch_state = "idle" -- idle／fetching／ok／failed／offline／battery_stop
     self.fetch_error = nil
@@ -3087,6 +3096,11 @@ end
 -- 場合は表示先が無いため、黙って捨てる。
 function Frame:_cancel_route_query(show_message)
     self.route_gen = self.route_gen + 1
+    -- 近傍推定の行経路照会キューも同じ世代で管理するため、
+    -- 照会の中止はキューと表示ページ署名の破棄を伴う。
+    -- 空港一覧へ戻れば描画時に未照会分だけ再びキューへ入る。
+    self.nearby_route_queue = nil
+    self.nearby_route_sig = nil
     local job = self.route_job
     if job then
         job.cancelled = true
@@ -3113,10 +3127,17 @@ function Frame:_cancel_route_query(show_message)
 end
 
 -- 照会結果の確定。世代が進んでいたら（中止・離脱・別機体）
--- 表示もキャッシュも更新しない。
-function Frame:_finish_route(cs, gen, route)
+-- 表示もキャッシュも更新しない。opts.on_finishがあれば
+-- （近傍推定の行照会）確定後に呼ぶ。statusは "done"（照会
+-- できた。経路不明のnilも含む）か "unavailable"（非ブロッ
+-- キング照会が使えず照会自体をしていない）であり、後者は
+-- キャッシュへ入れない（便詳細での照会を妨げないため）。
+function Frame:_finish_route(cs, gen, route, opts)
     if gen ~= self.route_gen or self.closed then return end
-    self.route_cache[cs] = { at = os.time(), route = route }
+    local status = (opts and opts.status) or "done"
+    if status == "done" then
+        self.route_cache[cs] = { at = os.time(), route = route }
+    end
     if self.route_state
             and self.route_state.callsign == cs
             and self.route_state.status == "fetching" then
@@ -3127,6 +3148,31 @@ function Frame:_finish_route(cs, gen, route)
             UIManager:setDirty(self, "ui")
         end
     end
+    if opts and opts.on_finish then
+        opts.on_finish(route, status)
+    end
+end
+
+-- 非ブロッキング照会が使える見込みかどうか。近傍推定の行
+-- 照会はこれが使える場合だけ行い、同期リクエストで画面を
+-- 止めることはしない（仕様書6.4）。
+function Frame:_route_async_available()
+    if self.route_async_broken then return false end
+    if self.route_transport_factory then return true end
+    local ok_sock, socket = pcall(require, "socket")
+    local ok_ssl, ssl = pcall(require, "ssl")
+    return ok_sock and socket and socket.tcp
+        and ok_ssl and ssl and ssl.wrap and true or false
+end
+
+-- キャッシュが新鮮ならそのエントリを返す。経路不明（routeが
+-- nil）の失敗結果も10分間は保持し、繰り返し照会しない。
+function Frame:_route_cached(cs)
+    local cached = cs and self.route_cache[cs] or nil
+    if cached and os.time() - cached.at < 600 then
+        return cached
+    end
+    return nil
 end
 
 local function decode_route_body(body)
@@ -3145,7 +3191,7 @@ end
 -- リクエスト中はタップを処理できないため、この経路では
 -- 中止ボタンも戻る操作も効かない。開始前の世代確認と
 -- 完了後の世代確認で、結果の取り違えだけは防ぐ。
-function Frame:_fetch_route_sync(cs, gen, url)
+function Frame:_fetch_route_sync(cs, gen, url, opts)
     self:_schedule(0.5, function()
         if gen ~= self.route_gen then return end
         local route = nil
@@ -3153,16 +3199,35 @@ function Frame:_fetch_route_sync(cs, gen, url)
         if body and code == 200 then
             route = decode_route_body(body)
         end
-        self:_finish_route(cs, gen, route)
+        self:_finish_route(cs, gen, route, opts)
     end)
 end
 
+-- 非ブロッキング照会が使えない場合の確定。便詳細（allow_sync）
+-- では同期リクエストへ落とし、近傍推定の行照会では照会自体を
+-- 諦めて "unavailable" とする。以後の行照会も止めるため、
+-- 使えないことはセッション内へ記録する。
+function Frame:_route_async_unavailable(cs, gen, url, opts)
+    self.route_async_broken = true
+    if opts and opts.allow_sync == false then
+        local finish_opts = {
+            status = "unavailable",
+            on_finish = opts.on_finish,
+        }
+        self:_finish_route(cs, gen, nil, finish_opts)
+    else
+        self:_fetch_route_sync(cs, gen, url, opts)
+    end
+end
+
 -- 非ブロッキング照会ジョブの開始。URLはhttpsのみ扱う。
-function Frame:_start_route_job(cs, gen, url, redirects)
+-- opts.allow_sync=false（近傍推定の行照会）では、非ブロッ
+-- キングが使えない場合に同期へ落とさず諦める。
+function Frame:_start_route_job(cs, gen, url, redirects, opts)
     local host, port, path = url:match(
         "^https://([^/:]+):?(%d*)(/?.*)$")
     if not host then
-        self:_fetch_route_sync(cs, gen, url)
+        self:_route_async_unavailable(cs, gen, url, opts)
         return
     end
     port = tonumber(port) or 443
@@ -3171,7 +3236,7 @@ function Frame:_start_route_job(cs, gen, url, redirects)
         or route_transport_factory
     local conn = factory(host, port)
     if not conn then
-        self:_fetch_route_sync(cs, gen, url)
+        self:_route_async_unavailable(cs, gen, url, opts)
         return
     end
     local request = table.concat({
@@ -3185,7 +3250,7 @@ function Frame:_start_route_job(cs, gen, url, redirects)
         "",
     }, "\r\n")
     local job = {
-        cs = cs, gen = gen, conn = conn, url = url,
+        cs = cs, gen = gen, conn = conn, url = url, opts = opts,
         stage = "connect", request = request, raw = {},
         deadline = os.time() + 8, polls = 0,
         redirects = redirects or 0, cancelled = false,
@@ -3220,7 +3285,7 @@ function Frame:_route_job_step(job)
         if self.route_job == job then
             self.route_job = nil
         end
-        self:_finish_route(job.cs, job.gen, nil)
+        self:_finish_route(job.cs, job.gen, nil, job.opts)
         return
     end
     local result, data
@@ -3253,14 +3318,16 @@ function Frame:_route_job_step(job)
     if result == "done" or result == "wait" then
         self:_route_job_poll(job)
     else
-        -- 段の失敗：同期リクエストで一度だけ試し直す。
+        -- 段の失敗：便詳細では同期リクエストで一度だけ試し
+        -- 直し、行照会では諦めて以後の行照会も止める。
         logger.warn("adsbradar: route query async failed:",
             job.stage, data)
         job.conn:close()
         if self.route_job == job then
             self.route_job = nil
         end
-        self:_fetch_route_sync(job.cs, job.gen, job.url)
+        self:_route_async_unavailable(
+            job.cs, job.gen, job.url, job.opts)
     end
 end
 
@@ -3276,14 +3343,14 @@ function Frame:_route_job_complete(job)
     if code and code >= 300 and code < 400 and location
             and job.redirects < 3 then
         self:_start_route_job(job.cs, job.gen, location,
-            job.redirects + 1)
+            job.redirects + 1, job.opts)
         return
     end
     local route = nil
     if code == 200 then
         route = decode_route_body(body)
     end
-    self:_finish_route(job.cs, job.gen, route)
+    self:_finish_route(job.cs, job.gen, route, job.opts)
 end
 
 -- adsbdbへの照会。セッション内キャッシュ（10分）を使い、
@@ -3296,9 +3363,8 @@ function Frame:_fetch_route(callsign, force)
         self.route_state = { status = "none" }
         return
     end
-    local cached = self.route_cache[cs]
-    if not force and cached
-            and os.time() - cached.at < 600 then
+    local cached = self:_route_cached(cs)
+    if not force and cached then
         self.route_state = {
             callsign = cs, status = "done", route = cached.route,
         }
@@ -3559,7 +3625,9 @@ end
 --
 -- APIキーが配置されていればAirLabsの発着表（時刻表・遅延）を
 -- 表示し、未設定の場合は案内で止めず、選択空港中心のadsb.fi
--- 近傍推定（到着推定／出発推定／地上）へフォールバックする。
+-- 近傍推定（到着／出発／地上の切替）へフォールバックする。
+-- 近傍推定の行にはadsbdb推定経路の出発・到着IATAコードを
+-- 表示し、照会は表示中ページ分だけを1件ずつ順に行う。
 -- キーは koreader/settings/adsbradar/airlabs_key.txt から読む
 -- だけで、表示・ログ・保存はしない。無料プランは月1,000
 -- クエリのため、5分キャッシュと手動更新を基本とする。
@@ -3593,6 +3661,12 @@ end
 -- 「#」コメント行は読み飛ばす。値は表示にもログにも出さない。
 function Frame:_airlabs_key()
     return AirLabs.parse_key(read_file(self:_airlabs_key_path()))
+end
+
+-- AirLabs APIを使う設定かどうか。OFFの場合はキーがあっても
+-- 近傍推定で表示し、AirLabsへ一切照会しない（クエリ節約）。
+function Frame:_airport_api_enabled()
+    return self.settings:get("airport_api_enabled") ~= false
 end
 
 function Frame:_airport_iata()
@@ -3772,8 +3846,12 @@ end
 -- （キャッシュ切れ、または手動更新）からAirLabs方式になる。
 function Frame:_fetch_airport(force)
     if self.closed then return end
+    -- 更新では表示中ページの行経路照会を中止する。新しい
+    -- 結果の描画で、必要な分だけ再びキューへ入る。
+    self:_cancel_route_query(false)
     local iata = self:_airport_iata()
-    local key = self:_airlabs_key()
+    local key = self:_airport_api_enabled()
+        and self:_airlabs_key() or nil
     local mode = key and "airlabs" or "nearby"
     local cached = self.airport_cache[iata]
     if not force and cached and cached.mode == mode
@@ -3972,6 +4050,7 @@ end
 
 -- 近傍推定の行タップ。追跡中機体として便詳細を開く。
 function Frame:_airport_nearby_tap(ac)
+    self:_cancel_route_query(false)
     local found = false
     for _, other in ipairs(self.aircraft) do
         if other.hex == ac.hex then
@@ -3993,6 +4072,133 @@ function Frame:_airport_nearby_tap(ac)
     self:_open_flight()
 end
 
+-- 近傍推定の行に表示する経路文字列。キャッシュに結果が
+-- あれば「出発IATA → 到着IATA」（無ければ「経路不明」）、
+-- コールサインが無く照会できない場合と、非ブロッキング
+-- 照会が使えず行では照会しない場合は「—」、照会待ち・
+-- 照会中は「照会中」とする。
+function Frame:_nearby_route_text(ac)
+    local cs = Route.usable_callsign(ac.callsign)
+    if not cs then return "—" end
+    local cached = self.route_cache[cs]
+    if cached then
+        return Route.iata_pair_text(cached.route) or "経路不明"
+    end
+    if self.nearby_route_unavailable
+            or not self:_route_async_available() then
+        return "—"
+    end
+    return "照会中"
+end
+
+-- 表示中ページの行経路照会を開始する。照会するのはその
+-- ページのコールサインだけであり、1件ずつ順に行う。
+-- キャッシュ（便詳細と共有、10分）が新鮮な分は照会しない。
+-- オフライン、または非ブロッキング照会が使えない場合は
+-- 行では照会せず「—」表示とし、同期リクエストで画面を
+-- 止めることはしない（行タップで便詳細を開けば照会する）。
+function Frame:_queue_nearby_routes(sig, callsigns)
+    self:_cancel_route_query(false)
+    self.nearby_route_sig = sig
+    local pending = {}
+    for _, cs in ipairs(callsigns) do
+        if not self:_route_cached(cs) then
+            pending[#pending + 1] = cs
+        end
+    end
+    if #pending == 0 then
+        self.nearby_route_unavailable = false
+        return
+    end
+    if not network_connected()
+            or not self:_route_async_available() then
+        self.nearby_route_unavailable = true
+        UIManager:setDirty(self, "ui")
+        return
+    end
+    self.nearby_route_unavailable = false
+    local queue = { pending = pending, sig = sig }
+    self.nearby_route_queue = queue
+    self:_nearby_route_next(queue)
+end
+
+-- キューの次を1件照会する。結果が届くたびに再描画し、
+-- その行から順に経路が埋まる。非ブロッキング照会が
+-- 使えないと判明したらキューを止め、残りは「—」とする。
+function Frame:_nearby_route_next(queue)
+    if self.nearby_route_queue ~= queue or self.closed then
+        return
+    end
+    local cs = table.remove(queue.pending, 1)
+    if not cs then
+        -- 署名は残し、同じページの再描画で再照会しない。
+        self.nearby_route_queue = nil
+        return
+    end
+    if self:_route_cached(cs) then
+        self:_nearby_route_next(queue)
+        return
+    end
+    local gen = self.route_gen
+    self:_start_route_job(cs, gen, Route.build_url(cs), 0, {
+        allow_sync = false,
+        on_finish = function(_, status)
+            if status == "unavailable" then
+                if self.nearby_route_queue == queue then
+                    self.nearby_route_queue = nil
+                    self.nearby_route_unavailable = true
+                end
+                UIManager:setDirty(self, "ui")
+                return
+            end
+            UIManager:setDirty(self, "ui")
+            self:_nearby_route_next(queue)
+        end,
+    })
+end
+
+-- 描画中のページが前回と変わっていれば、描画後に行経路
+-- 照会を始める。同じページの再描画（5秒ティックや結果
+-- 到着時の再描画）では何もしない。
+function Frame:_maybe_queue_nearby_routes(iata, cached, displayed)
+    local parts = {
+        iata, self.airport_direction,
+        tostring(self.airport_page), tostring(cached.at),
+    }
+    local callsigns, seen = {}, {}
+    for _, ac in ipairs(displayed) do
+        parts[#parts + 1] = tostring(ac.hex) .. ":"
+            .. tostring(ac.callsign)
+        local cs = Route.usable_callsign(ac.callsign)
+        if cs and not seen[cs] then
+            seen[cs] = true
+            callsigns[#callsigns + 1] = cs
+        end
+    end
+    local sig = table.concat(parts, "|")
+    if sig == self.nearby_route_sig then return end
+    local direction, page, at =
+        self.airport_direction, self.airport_page, cached.at
+    self:_schedule(0.1, function()
+        -- 開始前にページ・方向・空港・取得結果が変わって
+        -- いれば、この開始は捨てる（新しい描画が始める）。
+        if self.screen_id ~= "airport"
+                or self.airport_view ~= "list"
+                or self.airport_direction ~= direction
+                or self.airport_page ~= page
+                or self:_airport_iata() ~= iata then
+            return
+        end
+        local current = self.airport_cache[iata]
+        if not current or current.at ~= at
+                or current.mode ~= "nearby" then
+            return
+        end
+        if sig == self.nearby_route_sig then return end
+        self:_queue_nearby_routes(sig, callsigns)
+    end)
+end
+
 function Frame:_paint_airport(bb, L)
     if self.airport_view == "select" then
         self:_paint_airport_select(bb, L)
@@ -4006,7 +4212,8 @@ function Frame:_paint_airport(bb, L)
     y = self:_paint_notice(bb, L, y)
     local cached = self.airport_cache[iata]
     local mode = cached and cached.mode or self.airport_mode
-        or (self:_airlabs_key() and "airlabs" or "nearby")
+        or ((self:_airport_api_enabled()
+            and self:_airlabs_key()) and "airlabs" or "nearby")
     -- 操作ボタン列。
     local btn_h = math.floor(56 * scale)
     local x = L.margin
@@ -4017,6 +4224,7 @@ function Frame:_paint_airport(bb, L)
         x = x + math.floor((w + 14) * scale)
     end
     control("空港を選ぶ", 230, false, function()
+        self:_cancel_route_query(false)
         self.airport_view = "select"
         self.airport_select_page = 1
         UIManager:setDirty(self, "full")
@@ -4026,12 +4234,14 @@ function Frame:_paint_airport(bb, L)
     end)
     control("到着", 140, self.airport_direction == "arr",
         function()
+            self:_cancel_route_query(false)
             self.airport_direction = "arr"
             self.airport_page = 1
             UIManager:setDirty(self, "full")
         end)
     control("出発", 140, self.airport_direction == "dep",
         function()
+            self:_cancel_route_query(false)
             self.airport_direction = "dep"
             self.airport_page = 1
             UIManager:setDirty(self, "full")
@@ -4039,6 +4249,7 @@ function Frame:_paint_airport(bb, L)
     if mode == "nearby" then
         control("地上", 140, self.airport_direction == "ground",
             function()
+                self:_cancel_route_query(false)
                 self.airport_direction = "ground"
                 self.airport_page = 1
                 UIManager:setDirty(self, "full")
@@ -4057,16 +4268,22 @@ function Frame:_paint_airport(bb, L)
     -- 方式と取得状態。
     local status_size = math.floor(16 * scale)
     if mode == "nearby" then
+        local api_off = self:_airlabs_key() ~= nil
+            and not self:_airport_api_enabled()
         draw_fit(bb,
-            "推定表示（APIキー未設定）：adsb.fi近傍推定。"
-            .. "時刻表・遅延は分からない。",
+            (api_off and "推定表示（API利用OFF）"
+                or "推定表示（APIキー未設定）")
+            .. "：adsb.fi近傍推定。時刻表・遅延は分からない。",
             L.margin, y, L.w - 2 * L.margin,
             status_size, true, BLACK)
         y = y + math.floor(32 * scale)
         draw_fit(bb,
-            "airlabs.coで無料キーを取得し、"
-            .. "koreader/settings/adsbradar/airlabs_key.txt "
-            .. "へ置くと発着表になる。",
+            api_off
+                and "設定→取得・電源で「AirLabs API を使う」"
+                    .. "をONにすると発着表になる。"
+                or "airlabs.coで無料キーを取得し、"
+                    .. "koreader/settings/adsbradar/"
+                    .. "airlabs_key.txt へ置くと発着表になる。",
             L.margin, y, L.w - 2 * L.margin,
             status_size, false, DARK_GRAY)
         y = y + math.floor(36 * scale)
@@ -4143,6 +4360,14 @@ function Frame:_paint_airport(bb, L)
         self.airport_page = pages
     end
     local first = (self.airport_page - 1) * per_page + 1
+    if mode == "nearby" then
+        local displayed = {}
+        for i = first,
+                math.min(#items, first + per_page - 1) do
+            displayed[#displayed + 1] = items[i]
+        end
+        self:_maybe_queue_nearby_routes(iata, cached, displayed)
+    end
     local row_size = math.floor(18 * scale)
     for i = first, math.min(#items, first + per_page - 1) do
         local item = items[i]
@@ -4211,33 +4436,22 @@ function Frame:_paint_airport(bb, L)
                 or ac.registration or ac.hex
             draw_fit(bb, label, L.margin, text_y,
                 math.floor(300 * scale), row_size, true, BLACK)
-            draw_text(bb, string.format("%.1f km", ac.dist_km),
+            draw_fit(bb, self:_nearby_route_text(ac),
                 L.margin + math.floor(320 * scale), text_y,
+                math.floor(300 * scale), row_size, false, BLACK)
+            draw_text(bb, string.format("%.1f km", ac.dist_km),
+                L.margin + math.floor(650 * scale), text_y,
                 row_size, false, BLACK)
             draw_text(bb,
-                ac.ground and "地上"
-                    or (ac.alt_ft and string.format("%d ft",
-                        math.floor(ac.alt_ft + 0.5)) or "高度不明"),
-                L.margin + math.floor(520 * scale), text_y,
+                ac.alt_ft and string.format("%d ft",
+                    math.floor(ac.alt_ft + 0.5)) or "高度不明",
+                L.margin + math.floor(860 * scale), text_y,
                 row_size, false, BLACK)
             draw_text(bb,
                 ac.gs_kt and string.format("%d kt",
                     math.floor(ac.gs_kt + 0.5)) or "速度不明",
-                L.margin + math.floor(760 * scale), text_y,
+                L.margin + math.floor(1120 * scale), text_y,
                 row_size, false, BLACK)
-            draw_text(bb,
-                ac.baro_rate_fpm and string.format("%+d ft/min",
-                    math.floor(ac.baro_rate_fpm)) or "昇降率不明",
-                L.margin + math.floor(960 * scale), text_y,
-                row_size, false, BLACK)
-            local category_label = {
-                arr = "到着推定", dep = "出発推定",
-                ground = "地上",
-            }
-            draw_text(bb,
-                category_label[ac.nearby_category] or "",
-                L.margin + math.floor(1200 * scale), text_y,
-                row_size, false, DARK_GRAY)
         end
         bb:paintRect(L.margin,
             y + row_h - math.floor(8 * scale),
@@ -4247,6 +4461,7 @@ function Frame:_paint_airport(bb, L)
     if pages > 1 then
         self:_paint_pager(bb, L, self.airport_page, pages,
             function(page)
+                self:_cancel_route_query(false)
                 self.airport_page = page
                 UIManager:setDirty(self, "full")
             end)
@@ -4751,12 +4966,11 @@ function Frame:_settings_rows()
             self:_sync_keep_awake()
             UIManager:setDirty(self, "full")
         end)
-    row("　空港発着の自動更新（10分ごと）",
-        st:get("airport_auto_refresh") and "ON" or "OFF",
+    row("　AirLabs API を使う",
+        self:_airport_api_enabled() and "ON" or "OFF",
         function()
-            st:set("airport_auto_refresh",
-                not st:get("airport_auto_refresh"))
-            self:_schedule_airport_auto()
+            st:set("airport_api_enabled",
+                not self:_airport_api_enabled())
             UIManager:setDirty(self, "full")
         end)
     row("　　AirLabsキー",
@@ -4766,9 +4980,19 @@ function Frame:_settings_rows()
                 text = "airlabs.coで無料キーを取得し、"
                     .. "koreader/settings/adsbradar/"
                     .. "airlabs_key.txt へキーだけを書いて"
-                    .. "配置すること。未設定の間は空港タブが"
-                    .. "adsb.fi近傍推定で表示される。",
+                    .. "配置すること。キー未設定の間と、"
+                    .. "「AirLabs API を使う」がOFFの間は、"
+                    .. "空港タブがadsb.fi近傍推定で表示され、"
+                    .. "AirLabsへは照会しない。",
             })
+        end)
+    row("　空港発着の自動更新（10分ごと）",
+        st:get("airport_auto_refresh") and "ON" or "OFF",
+        function()
+            st:set("airport_auto_refresh",
+                not st:get("airport_auto_refresh"))
+            self:_schedule_airport_auto()
+            UIManager:setDirty(self, "full")
         end)
     section("地図・キャッシュ")
     if self.map_update then
@@ -5141,15 +5365,17 @@ function Frame:_paint_info(bb, L)
         "　使わないこと。",
         "推定経路: adsbdb.com",
         "　コールサインからの推定。実際の飛行と",
-        "　異なる場合がある。便詳細を開いたとき",
-        "　にだけ照会し、路線データは保存・",
-        "　再配布しない。",
+        "　異なる場合がある。便詳細と、空港タブ",
+        "　近傍推定の表示中ページの行について",
+        "　照会し、路線データは保存・再配布しない。",
         airport_line,
         "空港発着: AirLabs（利用者自身のキーで照会）。",
-        "　キー未設定時はadsb.fi近傍推定で、",
-        "　時刻表・遅延は分からない。",
+        "　キー未設定時とAPI利用OFF時はadsb.fi",
+        "　近傍推定で、時刻表・遅延は分からない。",
         "　AirLabsキー: "
-            .. (self:_airlabs_key() and "設定済み" or "未設定"),
+            .. (self:_airlabs_key() and "設定済み" or "未設定")
+            .. "／API利用: "
+            .. (self:_airport_api_enabled() and "ON" or "OFF"),
         "表示は遅延・欠測を含む。航空管制・",
         "航法・安全判断には使わないこと。",
         "データ配置: koreader/settings/adsbradar/",

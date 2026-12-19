@@ -555,6 +555,23 @@ do
     check("route airport text no icao",
         Route.airport_text({ icao = "RJTT" }) == "不明"
         and Route.airport_text(nil) == "不明")
+    -- 近傍推定の行用「出発IATA → 到着IATA」。
+    check("route iata pair", Route.iata_pair_text(route)
+        == "HND → KIX", Route.iata_pair_text(route))
+    check("route iata pair partial",
+        Route.iata_pair_text({
+            origin = { iata = "HND" }, destination = {},
+        }) == "HND → —"
+        and Route.iata_pair_text({
+            origin = {}, destination = { iata = "KIX" },
+        }) == "— → KIX")
+    check("route iata pair none",
+        Route.iata_pair_text(nil) == nil
+        and Route.iata_pair_text({}) == nil
+        and Route.iata_pair_text({
+            origin = { icao = "RJTT" },
+            destination = { icao = "RJBB" },
+        }) == nil)
     -- 非ブロッキング照会用のHTTP応答解析。
     local code, body, headers, complete = Route.parse_http(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
