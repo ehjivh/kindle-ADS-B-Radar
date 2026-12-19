@@ -750,6 +750,43 @@ do
         Update.summarize_notes(nil) == nil
         and Update.summarize_notes("") == nil
         and Update.summarize_notes("\n\n") == nil)
+    -- 自己更新の対象フォルダは実行中コードの場所から導出する。
+    -- 標準と違うフォルダ名・配置場所でも実配置先を返す。
+    local fallback = "/mnt/us/koreader/plugins/adsbradar.koplugin"
+    check("plugin dir absolute custom name",
+        Update.plugin_dir_from_source(
+            "@/mnt/us/koreader/plugins/custom-name.koplugin/main.lua",
+            fallback, "/mnt/us/koreader")
+            == "/mnt/us/koreader/plugins/custom-name.koplugin")
+    check("plugin dir absolute elsewhere",
+        Update.plugin_dir_from_source(
+            "@/mnt/us/extra/adsb.koplugin/main.lua",
+            fallback, "/mnt/us/koreader")
+            == "/mnt/us/extra/adsb.koplugin")
+    check("plugin dir relative with base",
+        Update.plugin_dir_from_source(
+            "@plugins/custom-name.koplugin/main.lua",
+            fallback, "/mnt/us/koreader")
+            == "/mnt/us/koreader/plugins/custom-name.koplugin")
+    check("plugin dir dot relative with base",
+        Update.plugin_dir_from_source(
+            "@./plugins/custom-name.koplugin/main.lua",
+            fallback, "/mnt/us/koreader/")
+            == "/mnt/us/koreader/plugins/custom-name.koplugin")
+    check("plugin dir relative without base",
+        Update.plugin_dir_from_source(
+            "@plugins/custom-name.koplugin/main.lua",
+            fallback, nil)
+            == "plugins/custom-name.koplugin")
+    check("plugin dir missing source fallback",
+        Update.plugin_dir_from_source(nil, fallback,
+            "/mnt/us/koreader") == fallback
+        and Update.plugin_dir_from_source("", fallback,
+            "/mnt/us/koreader") == fallback
+        and Update.plugin_dir_from_source("[string \"x\"]",
+            fallback, "/mnt/us/koreader") == fallback
+        and Update.plugin_dir_from_source("@main.lua",
+            fallback, "/mnt/us/koreader") == fallback)
 end
 
 --------------------------------------------------------------------------

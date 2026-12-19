@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.0（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.1.1（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -48,7 +48,16 @@ local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
 
 local Screen = Device.screen
-local VERSION = "1.1.0"
+local VERSION = "1.1.1"
+
+-- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
+-- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
+-- する。フォルダ名や配置場所が標準と違っても更新できる
+-- （2026-12-19実機：標準パスに無く退避に失敗した）。
+local plugin_source_info = debug and debug.getinfo
+    and debug.getinfo(1, "S") or nil
+local PLUGIN_SOURCE = plugin_source_info
+    and plugin_source_info.source or nil
 
 -- 色は描画のたびに参照される変数で持つ。ダークモードでは
 -- 前景（BLACK）と背景（WHITE）、薄い灰と濃い灰を入れ替える
@@ -140,6 +149,14 @@ local DEFAULTS = {
 
 local function data_dir()
     return DataStorage:getFullDataDir() .. "/settings/adsbradar"
+end
+
+-- プラグインフォルダの実配置先。実行中コードの場所から導出し、
+-- 取れない場合だけ標準パスへ落とす。
+local function plugin_dir()
+    local base = DataStorage:getFullDataDir()
+    return Update.plugin_dir_from_source(PLUGIN_SOURCE,
+        base .. "/plugins/adsbradar.koplugin", base)
 end
 
 local function ensure_dir(dir)
@@ -833,8 +850,7 @@ function Frame:_airports_candidates()
             label = "正規フォルダ内（二重拡張子）" },
         { path = data_dir() .. "/airports.json",
             label = "正規フォルダ内（airports.json）" },
-        { path = base
-                .. "/plugins/adsbradar.koplugin/airports_jp.json",
+        { path = plugin_dir() .. "/airports_jp.json",
             label = "プラグインフォルダ内" },
         { path = base .. "/airports_jp.json",
             label = "koreader直下" },
@@ -1869,8 +1885,11 @@ end
 -- 出してからzipアセットをダウンロードする。展開と版確認が
 -- 成功するまで現在のプラグインには触れず、入れ替えは
 -- ディレクトリのrenameではなくコピーで行い、旧版を
--- adsbradar.koplugin.bak へ退避する（KindleのFAT上では
--- ディレクトリのrenameが失敗したため。2026-12-19実機）。
+-- プラグインフォルダ名に.bakを付けた隣のフォルダへ退避する
+-- （KindleのFAT上ではディレクトリのrenameが失敗したため。
+-- 2026-12-19実機）。対象フォルダは標準パスを仮定せず、
+-- 実行中コードの場所から導出する（同日実機で、標準パスに
+-- 無い配置のため退避に失敗した）。
 -- 上書き途中で失敗した場合は退避から書き戻す。
 -- 設定・プロファイル・
 -- キャッシュ・空港データはプラグインフォルダ外にあるため残る。
@@ -2001,8 +2020,10 @@ function Frame:_apply_update_now(release)
     local base = DataStorage:getFullDataDir()
     local zip_path = base .. "/adsbradar_update.zip"
     local tmp_dir = base .. "/adsbradar_update_tmp"
-    local plugin_dir = base .. "/plugins/adsbradar.koplugin"
-    local backup_dir = plugin_dir .. ".bak"
+    local target_dir = plugin_dir()
+    local backup_dir = target_dir .. ".bak"
+    local backup_name = backup_dir:match("([^/]+)$")
+        or backup_dir
     local function fail(message, note)
         logger.warn("adsbradar: update failed:", message)
         UIManager:show(InfoMessage:new{
@@ -2110,6 +2131,16 @@ function Frame:_apply_update_now(release)
         if not text then return nil end
         return text:match('version%s*=%s*"([^"]+)"')
     end
+    -- ダウンロード前に、入れ替え先が実在することを確認する。
+    -- 配置先を取り違えたまま取得と展開まで進んで失敗するのを
+    -- 防ぎ、探したパスを示して止める。
+    if not read_file(target_dir .. "/main.lua") then
+        fail("プラグインフォルダが見つからないため、"
+            .. "アップデートできない。\n探した場所: "
+            .. target_dir
+            .. "\n手動で上書き配置すること。")
+        return
+    end
     -- ダウンロードと容量確認。ここまでは現在の版に触れない。
     local body, code, err = https_get(release.asset_url, nil, 60)
     if not body or code ~= 200 then
@@ -2185,17 +2216,17 @@ function Frame:_apply_update_now(release)
         fail("閉じられたため中止した。")
         return
     end
-    local old_version = meta_version(plugin_dir) or VERSION
+    local old_version = meta_version(target_dir) or VERSION
     -- 旧版をコピーで退避する。退避が確認できるまでは
     -- 現在のプラグインに触れない。
     shell("rm -rf " .. quote(backup_dir))
     local backup_ok, backup_status = shell(string.format(
-        "cp -r %s %s", quote(plugin_dir), quote(backup_dir)))
+        "cp -r %s %s", quote(target_dir), quote(backup_dir)))
     if not backup_ok then
         local mkdir_ok = shell("mkdir -p " .. quote(backup_dir))
         if mkdir_ok then
             local copy_ok, copy_detail =
-                copy_contents(plugin_dir, backup_dir)
+                copy_contents(target_dir, backup_dir)
             if copy_ok then
                 backup_ok = true
             else
@@ -2214,33 +2245,33 @@ function Frame:_apply_update_now(release)
     -- 上書き開始後の失敗では退避から書き戻す。
     local function rollback(reason)
         local copy_ok, copy_detail =
-            copy_contents(backup_dir, plugin_dir)
-        remove_stale_lua(backup_dir, plugin_dir)
+            copy_contents(backup_dir, target_dir)
+        remove_stale_lua(backup_dir, target_dir)
         if copy_ok
-                and meta_version(plugin_dir) == old_version
-                and read_file(plugin_dir .. "/main.lua") then
+                and meta_version(target_dir) == old_version
+                and read_file(target_dir .. "/main.lua") then
             fail(reason)
         else
             fail(reason .. "／書き戻しにも失敗した（"
                 .. tostring(copy_detail) .. "）。",
-                "旧版は adsbradar.koplugin.bak に残してある。"
+                "旧版は " .. backup_name .. " に残してある。"
                 .. "手動で戻すこと。")
         end
     end
     -- 新版を現在のフォルダへ上書きコピーする。
     local apply_ok, apply_detail =
-        copy_contents(found, plugin_dir)
+        copy_contents(found, target_dir)
     if not apply_ok then
         rollback("新しいプラグインを配置できない（"
             .. tostring(apply_detail) .. "）。")
         return
     end
-    remove_stale_lua(found, plugin_dir)
-    local main_text = read_file(plugin_dir .. "/main.lua")
-    if meta_version(plugin_dir) ~= new_version
+    remove_stale_lua(found, target_dir)
+    local main_text = read_file(target_dir .. "/main.lua")
+    if meta_version(target_dir) ~= new_version
             or not main_text or #main_text == 0 then
         rollback("配置後の確認に失敗した（版: "
-            .. tostring(meta_version(plugin_dir)) .. "）。")
+            .. tostring(meta_version(target_dir)) .. "）。")
         return
     end
     shell("rm -rf " .. quote(tmp_dir))
@@ -2249,7 +2280,7 @@ function Frame:_apply_update_now(release)
         text = string.format(
             "v%s へ更新した。\n"
             .. "KOReaderを再起動すると反映される。\n"
-            .. "旧版は adsbradar.koplugin.bak に残してある。",
+            .. "旧版は " .. backup_name .. " に残してある。",
             new_version),
     })
 end

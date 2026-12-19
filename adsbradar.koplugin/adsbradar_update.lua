@@ -40,6 +40,38 @@ function Update.is_newer(tag, current)
     return Update.compare_versions(tag, current) > 0
 end
 
+-- 実行中コードの場所（debug.getinfoのsource）からプラグイン
+-- フォルダを求める。フォルダ名や配置場所が標準と違っても
+-- 自己更新が実際の配置先を対象にできるようにするためである
+-- （2026-12-19実機：標準パスに無く退避に失敗した）。
+-- sourceはファイル読み込み時に"@パス"の形になる。相対パスの
+-- 場合はbase_dir（KOReaderのデータディレクトリ）からの相対
+-- として解決し、base_dirが無ければ相対パスのまま返す。
+-- sourceが使えない場合（nil、文字列チャンク、ファイル名のみ）
+-- はfallback_dirを返す。
+function Update.plugin_dir_from_source(source, fallback_dir,
+        base_dir)
+    if type(source) ~= "string" or source:sub(1, 1) ~= "@" then
+        return fallback_dir
+    end
+    local path = source:sub(2)
+    local dir = path:match("^(.*)/[^/]+$")
+    if not dir or dir == "" then
+        return fallback_dir
+    end
+    if dir:sub(1, 1) == "/" then
+        return dir
+    end
+    dir = dir:gsub("^%./", "")
+    if dir == "" or dir == "." then
+        return fallback_dir
+    end
+    if type(base_dir) == "string" and base_dir ~= "" then
+        return (base_dir:gsub("/+$", "")) .. "/" .. dir
+    end
+    return dir
+end
+
 local function trim(s)
     if type(s) ~= "string" then return nil end
     s = s:match("^%s*(.-)%s*$")

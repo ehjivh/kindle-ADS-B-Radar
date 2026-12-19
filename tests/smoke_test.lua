@@ -245,6 +245,8 @@ package.preload["ssl.https"] = function()
                     .. '"size":' .. tostring(
                         _G.update_zip_size or 0) .. '}]}'
             elseif req.url:find("adsbradar-v9.9.9.zip", 1, true) then
+                _G.update_zip_downloads =
+                    (_G.update_zip_downloads or 0) + 1
                 body = _G.update_zip_bytes
                 if not body then return nil, "no zip fixture" end
             elseif req.url:find("airlabs.co", 1, true) then
@@ -336,7 +338,15 @@ local function check(name, cond, detail)
     end
 end
 
+-- 自己更新の対象は実行中コードの場所から導出されるため、
+-- 標準と違うフォルダ名で配置された状態を再現する。
+local real_getinfo = debug.getinfo
+debug.getinfo = function(level, what)
+    return { source = "@/tmp/adsb_smoke/plugins/"
+        .. "custom-name.koplugin/main.lua" }
+end
 local AdsBRadar = dofile("adsbradar.koplugin/main.lua")
+debug.getinfo = real_getinfo
 local plugin = AdsBRadar:new{
     ui = { menu = { registerToMainMenu = function() end } },
 }
@@ -1140,18 +1150,22 @@ do
     -- 新版zipフィクスチャを実際に作る。
     os.execute("rm -rf /tmp/adsb_update_src /tmp/adsb_update.zip"
         .. " && mkdir -p /tmp/adsb_update_src/adsbradar.koplugin"
+        .. " /tmp/adsb_smoke/plugins/custom-name.koplugin"
         .. " /tmp/adsb_smoke/plugins/adsbradar.koplugin")
+    -- 標準パス側は触られてはならない（導出先だけが対象）。
+    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
+        'return { version = "0.0.0" }\n')
     write_file("/tmp/adsb_update_src/adsbradar.koplugin/main.lua",
         "-- dummy new version\n")
     write_file("/tmp/adsb_update_src/adsbradar.koplugin/_meta.lua",
         'return { version = "9.9.9" }\n')
-    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/main.lua",
+    write_file("/tmp/adsb_smoke/plugins/custom-name.koplugin/main.lua",
         "-- dummy old version\n")
-    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
+    write_file("/tmp/adsb_smoke/plugins/custom-name.koplugin/_meta.lua",
         'return { version = "0.3.0" }\n')
     -- 旧版にだけあるモジュールは更新後に消えるはずである。
     write_file(
-        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/"
+        "/tmp/adsb_smoke/plugins/custom-name.koplugin/"
         .. "adsbradar_old.lua", "-- stale module\n")
     os.execute("cd /tmp/adsb_update_src"
         .. " && zip -qr /tmp/adsb_update.zip adsbradar.koplugin")
@@ -1187,11 +1201,17 @@ do
     os.rename = real_rename
     os.execute = real_execute
     local new_meta = read_file(
-        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua")
+        "/tmp/adsb_smoke/plugins/custom-name.koplugin/_meta.lua")
     local backup_meta = read_file(
-        "/tmp/adsb_smoke/plugins/adsbradar.koplugin.bak/_meta.lua")
-    check("update applied", new_meta ~= nil
+        "/tmp/adsb_smoke/plugins/custom-name.koplugin.bak/_meta.lua")
+    check("update applied to derived dir", new_meta ~= nil
         and new_meta:find("9.9.9", 1, true) ~= nil, new_meta)
+    local standard_meta = read_file(
+        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua")
+    check("update leaves standard path untouched",
+        standard_meta ~= nil
+        and standard_meta:find("0.0.0", 1, true) ~= nil,
+        standard_meta)
     check("update backup kept", backup_meta ~= nil
         and backup_meta:find("0.3.0", 1, true) ~= nil,
         backup_meta)
@@ -1202,19 +1222,19 @@ do
         and last_shown().text:find("再起動", 1, true) ~= nil,
         last_shown() and last_shown().text)
     check("update removes stale module",
-        read_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/"
+        read_file("/tmp/adsb_smoke/plugins/custom-name.koplugin/"
             .. "adsbradar_old.lua") == nil
         and read_file(
-            "/tmp/adsb_smoke/plugins/adsbradar.koplugin.bak/"
+            "/tmp/adsb_smoke/plugins/custom-name.koplugin.bak/"
             .. "adsbradar_old.lua") ~= nil)
     -- 上書きコピーが失敗した場合は退避から書き戻され、
     -- 現在の版がそのまま残ることを確かめる。
-    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/main.lua",
+    write_file("/tmp/adsb_smoke/plugins/custom-name.koplugin/main.lua",
         "-- dummy old version\n")
-    write_file("/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua",
+    write_file("/tmp/adsb_smoke/plugins/custom-name.koplugin/_meta.lua",
         'return { version = "0.3.0" }\n')
     os.execute("rm -rf /tmp/adsb_smoke/plugins/"
-        .. "adsbradar.koplugin.bak")
+        .. "custom-name.koplugin.bak")
     os.execute = function(cmd)
         if cmd:find("cp ", 1, true)
                 and cmd:find("adsbradar_update_tmp", 1, true) then
@@ -1232,7 +1252,7 @@ do
     run_scheduled(20)
     os.execute = real_execute
     local rolled_meta = read_file(
-        "/tmp/adsb_smoke/plugins/adsbradar.koplugin/_meta.lua")
+        "/tmp/adsb_smoke/plugins/custom-name.koplugin/_meta.lua")
     check("update rollback keeps old version",
         rolled_meta ~= nil
         and rolled_meta:find("0.3.0", 1, true) ~= nil,
@@ -1245,7 +1265,29 @@ do
         last_shown() and last_shown().text)
     check("update rollback backup kept",
         read_file("/tmp/adsb_smoke/plugins/"
-            .. "adsbradar.koplugin.bak/_meta.lua") ~= nil)
+            .. "custom-name.koplugin.bak/_meta.lua") ~= nil)
+    -- 入れ替え先が実在しない場合は、ダウンロード前に探した
+    -- パスを示して止まる（取得も展開もしない）。
+    os.remove(
+        "/tmp/adsb_smoke/plugins/custom-name.koplugin/main.lua")
+    _G.update_zip_downloads = 0
+    frame:_apply_update({
+        tag = "v9.9.9",
+        asset_url = "https://github.com/ehjivh/"
+            .. "kindle-ADS-B-Radar/releases/download/v9.9.9/"
+            .. "adsbradar-v9.9.9.zip",
+        asset_size = _G.update_zip_size,
+    })
+    run_scheduled(20)
+    check("update missing dir errors before download",
+        _G.update_zip_downloads == 0
+        and last_shown() ~= nil
+        and last_shown().text:find(
+            "プラグインフォルダが見つからない", 1, true) ~= nil
+        and last_shown().text:find(
+            "/tmp/adsb_smoke/plugins/custom-name.koplugin",
+            1, true) ~= nil,
+        last_shown() and last_shown().text)
     _G.github_release_mode = "none"
 end
 
