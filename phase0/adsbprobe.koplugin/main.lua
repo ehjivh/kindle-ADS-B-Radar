@@ -49,7 +49,10 @@ local function draw_bench(data)
     if not ok or not bb then
         return nil, 0, "no offscreen blitbuffer"
     end
-    local has_paint_line = type(bb.paintLine) == "function"
+    -- Accessing a missing member of the FFI struct throws, so probe
+    -- with pcall (confirmed on device 2026-12-19: no paintLine).
+    local ok_line, paint_line = pcall(function() return bb.paintLine end)
+    local has_paint_line = ok_line and type(paint_line) == "function"
     local black = Blitbuffer.COLOR_BLACK
     local segments = 0
     local t0 = os.clock()
@@ -65,9 +68,26 @@ local function draw_bench(data)
                         local x2 = math.floor(pts[i + 2] * scale)
                         local y2 = math.floor(pts[i + 3] * scale)
                         if has_paint_line then
-                            bb:paintLine(x1, y1, x2, y2, 1, black)
+                            paint_line(bb, x1, y1, x2, y2, 1, black)
                         else
-                            bb:paintRect(x1, y1, 1, 1, black)
+                            -- Bresenham with 2x2 rects
+                            local dx = math.abs(x2 - x1)
+                            local dy = -math.abs(y2 - y1)
+                            local sx = x1 < x2 and 1 or -1
+                            local sy = y1 < y2 and 1 or -1
+                            local err = dx + dy
+                            local x, y = x1, y1
+                            while true do
+                                bb:paintRect(x, y, 2, 2, black)
+                                if x == x2 and y == y2 then break end
+                                local e2 = 2 * err
+                                if e2 >= dy then
+                                    err = err + dy; x = x + sx
+                                end
+                                if e2 <= dx then
+                                    err = err + dx; y = y + sy
+                                end
+                            end
                         end
                         segments = segments + 1
                     end
@@ -78,7 +98,7 @@ local function draw_bench(data)
     local elapsed = os.clock() - t0
     if bb.free then pcall(function() bb:free() end) end
     return elapsed, segments,
-        has_paint_line and "paintLine" or "paintRect points"
+        has_paint_line and "paintLine" or "bresenham paintRect"
 end
 
 local function run_probe()
