@@ -2175,9 +2175,23 @@ function Frame:_settings_rows()
             tiles_kb and (tiles_kb .. "KB") or "不明",
             bg_kb and (bg_kb .. "KB") or "不明"), nil)
     row("　背景キャッシュを削除", "実行", function()
-        self:_invalidate_backgrounds()
-        self.notice = "背景キャッシュを削除した。"
-        UIManager:setDirty(self, "full")
+        local dialog
+        dialog = ConfirmBox:new{
+            text = "背景キャッシュを全て削除する。"
+                .. "共有タイルから再生成される。",
+            ok_text = "削除する",
+            cancel_text = "やめる",
+            ok_callback = function()
+                UIManager:close(dialog)
+                self:_invalidate_backgrounds()
+                self.notice = "背景キャッシュを削除した。"
+                UIManager:setDirty(self, "full")
+            end,
+            cancel_callback = function()
+                UIManager:close(dialog)
+            end,
+        }
+        UIManager:show(dialog)
     end)
     row("　共有タイルキャッシュを削除", "実行", function()
         local dialog
