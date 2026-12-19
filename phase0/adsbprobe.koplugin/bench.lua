@@ -1,5 +1,5 @@
--- Phase 0 benchmark: MVT decode + layer extraction + simplification.
--- Runs on host (plain Lua) and on device (KOReader LuaJIT).
+-- Phase 0計測：MVTデコード＋レイヤー抽出＋簡略化。
+-- ホスト（素のLua）と実機（KOReader LuaJIT）の両方で動く。
 
 local MVT = require("mvt")
 
@@ -7,9 +7,9 @@ local WANTED = {
     WA = true, AdmBdry = true, RdCL = true, RailCL = true, RvrCL = true,
 }
 
--- Keep rule from Phase 0 findings:
--- WA: sea/coast (51xx) and lakes (5231/5233/5242); drop river polygons (5201 etc.)
--- RdCL: national roads, expressways, prefectural roads only
+-- Phase 0の知見による保持規則：
+-- WA：海・海岸（51xx）と湖沼（5231／5233／5242）。河川ポリゴン（5201等）は落とす
+-- RdCL：国道、高速自動車国道等、都道府県道のみ
 local function keep(layer_name, f)
     if layer_name == "WA" then
         local c = f.vt_code or 0
@@ -21,8 +21,8 @@ local function keep(layer_name, f)
     return true
 end
 
--- Iterative Douglas-Peucker on flat pts {x1,y1,...}; returns kept count
--- and a new flat array.
+-- 平坦なpts {x1,y1,...}に対する反復版Douglas-Peucker。保持した点数と
+-- 新しい平坦配列を返す。
 local function simplify(pts, tol)
     local n = #pts / 2
     if n <= 2 then return pts end
@@ -68,7 +68,7 @@ end
 
 local Bench = {}
 
--- run_one(data, tol) -> stats table
+-- run_one(data, tol)は統計テーブルを返す
 function Bench.run_one(data, tol)
     collectgarbage("collect")
     local mem0 = collectgarbage("count")

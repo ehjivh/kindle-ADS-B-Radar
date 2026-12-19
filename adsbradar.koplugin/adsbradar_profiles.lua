@@ -1,12 +1,12 @@
 --[[--
-Airspace profiles for adsbradar (SPEC chapter 3): built-in presets,
-validation, and the profiles.json codec.
+adsbradarの空域プロファイル（仕様書第3章）：組み込みプリセット、
+検証、profiles.jsonのコーデック。
 
-The JSON codec is hand-rolled and pure Lua so that (a) it is
-host-testable, (b) it does not depend on which JSON module the
-running KOReader build exposes, and (c) the file stays editable on
-a PC over USB. It handles the subset of JSON this plugin writes,
-plus generic objects/arrays/strings/numbers/booleans/null on read.
+JSONコーデックは自前実装の純Luaである。理由は、(a)ホスト側で
+テストできること、(b)実行中のKOReaderがどのJSONモジュールを
+公開しているかに依存しないこと、(c)USB接続時にPCでファイルを
+編集できることである。本プラグインが書くJSONの部分集合と、
+読み込み時の一般的なオブジェクト／配列／文字列／数値／真偽値／nullを扱う。
 --]]--
 
 local Profiles = {}
@@ -14,10 +14,10 @@ local Profiles = {}
 Profiles.MAX_PROFILES = 32
 Profiles.RANGES_KM = { 10, 30, 50, 100, 200 }
 
--- Built-in presets (SPEC 3.2). Coordinates are airspace centers,
--- not navigation reference points. Airport coordinates are the
--- OurAirports values verified 2026-12-19 (Phase 0). No personal
--- coordinates are bundled.
+-- 組み込みプリセット（仕様書3.2）。座標は空域の中心であり、
+-- 航法用の標点ではない。空港座標は2026-12-19（Phase 0）に
+-- 確認したOurAirportsの値である。個人の座標は同梱しない。
+--
 Profiles.BUILTINS = {
     { id = "builtin_misato", name = "紀美野（みさと天文台）",
       lat = 34.144528, lon = 135.406139, default_range_km = 50,
@@ -53,8 +53,8 @@ local function is_valid_range(range_km)
 end
 Profiles.is_valid_range = is_valid_range
 
--- Validate raw editor input. lat/lon/range may be strings.
--- Returns a profile table, or nil and a Japanese reason.
+-- 編集画面の生入力を検証する。緯度・経度・レンジは文字列でもよい。
+-- プロファイルのテーブル、またはnilと日本語の理由を返す。
 function Profiles.validate(name, lat, lon, range_km)
     if type(name) ~= "string" then
         return nil, "名称が入力されていない"
@@ -102,7 +102,7 @@ function Profiles.new_user_id(existing_ids, now)
 end
 
 --------------------------------------------------------------------------
--- Minimal JSON codec
+-- 最小限のJSONコーデック
 --------------------------------------------------------------------------
 
 local function json_escape(s)
@@ -163,8 +163,8 @@ function Profiles.json_encode(v)
     return table.concat(out)
 end
 
--- Decode JSON. Returns value, or nil and an error message.
--- null decodes to nil (object keys with null simply vanish).
+-- JSONをデコードする。値、またはnilとエラーメッセージを返す。
+-- nullはnilへデコードされる（nullのオブジェクトキーは単に消える）。
 function Profiles.json_decode(text)
     if type(text) ~= "string" then
         return nil, "not a string"
@@ -183,7 +183,7 @@ function Profiles.json_decode(text)
         end
     end
     local function parse_string()
-        -- pos at opening quote
+        -- posは開き引用符の位置
         pos = pos + 1
         local parts = {}
         while pos <= len do
@@ -205,8 +205,8 @@ function Profiles.json_decode(text)
                     local hex = text:sub(pos + 2, pos + 5)
                     local code = tonumber(hex, 16)
                     if not code then error("bad \\u escape") end
-                    -- encode as UTF-8 (BMP only; surrogate pairs
-                    -- are not expected in this file)
+                    -- UTF-8として符号化する（BMPのみ。サロゲートペアは
+                    -- このファイルでは想定しない）
                     if code < 0x80 then
                         parts[#parts + 1] = string.char(code)
                     elseif code < 0x800 then
@@ -317,16 +317,16 @@ function Profiles.json_decode(text)
 end
 
 --------------------------------------------------------------------------
--- profiles.json file model
+-- profiles.jsonのファイルモデル
 --
 -- {
 --   "version": 1,
 --   "current_id": "...", "default_id": "...",
 --   "range_overrides": { "builtin_rjbb": 30, ... },
---   "profiles": [ user profiles only ]
+--   "profiles": [ ユーザー作成プロファイルのみ ]
 -- }
--- Built-ins always come from code; only their default-range
--- write-back is persisted, as range_overrides.
+-- 組み込みは常にコードから来る。保存されるのは既定レンジの
+-- 書き戻し分のみで、range_overridesとして保持する。
 --------------------------------------------------------------------------
 
 function Profiles.empty_state()
@@ -338,8 +338,8 @@ function Profiles.empty_state()
     }
 end
 
--- Parse profiles.json text into a state table.
--- Returns state, or nil and an error message when corrupt.
+-- profiles.jsonのテキストを状態テーブルへ解析する。
+-- 状態、または破損時はnilとエラーメッセージを返す。
 function Profiles.decode_state(text)
     local data, err = Profiles.json_decode(text)
     if data == nil then
@@ -411,8 +411,8 @@ function Profiles.encode_state(state)
     }) .. "\n"
 end
 
--- All profiles in display order: built-ins (with range overrides
--- applied) followed by user profiles. Returns fresh tables.
+-- 表示順の全プロファイル：組み込み（レンジ上書きを適用済み）の後に
+-- ユーザー作成プロファイルが続く。新しいテーブルを返す。
 function Profiles.all(state)
     local out = {}
     for _, b in ipairs(Profiles.BUILTINS) do

@@ -1,6 +1,6 @@
--- Smoke test: load main.lua against stubbed KOReader modules and
--- drive the frame through its screens, fetch, and map update.
--- Run via tests/run_smoke.py. Not a substitute for device testing.
+-- スモークテスト：スタブ化したKOReaderモジュールに対してmain.luaを読み込み、
+-- フレームの各画面、取得、地図更新を通して動かす。
+-- tests/run_smoke.py経由で実行する。実機テストの代替ではない。
 
 package.path = "adsbradar.koplugin/?.lua;" .. package.path
 
@@ -113,7 +113,7 @@ package.preload["ui/widget/textwidget"] = function()
         return o
     end
     function TW:getSize()
-        -- rough: 0.55 * size per byte (overestimates Japanese)
+        -- 概算：1バイトあたり0.55×サイズ（日本語を過大評価する）
         return {
             w = math.floor(#self.text * self.face.size * 0.4),
             h = self.face.size,
@@ -165,7 +165,7 @@ package.preload["gettext"] = function()
     return function(s) return s end
 end
 
--- json via the plugin's own codec
+-- プラグイン自前のコーデックによるjson
 local Profiles = require("adsbradar_profiles")
 package.preload["json"] = function()
     return { decode = function(text)
@@ -175,7 +175,7 @@ package.preload["json"] = function()
     end }
 end
 
--- Network stubs: adsb.fi JSON and GSI tile bytes.
+-- ネットワークスタブ：adsb.fiのJSONと国土地理院タイルのバイト列。
 local fixture = io.open("phase0/tiles/10_897_407.pbf", "rb")
 local tile_bytes = fixture and fixture:read("*a") or nil
 if fixture then fixture:close() end
@@ -266,7 +266,7 @@ frame:paintTo(bb, 0, 0)
 check("radar paints", bb.rects > 50, bb.rects)
 check("buttons registered", #frame.buttons >= 8, #frame.buttons)
 
--- Tap first aircraft symbol position to select.
+-- 最初の航空機記号の位置をタップして選択する。
 local item = frame.radar_items and frame.radar_items[1]
 check("radar items", item ~= nil)
 if item then
@@ -274,13 +274,13 @@ if item then
     check("aircraft selected", frame.selected_hex ~= nil)
 end
 
--- Range switch.
+-- レンジ切替。
 frame:_set_range(30)
 run_scheduled(20)
 check("range switch fetch", frame.range_km == 30
     and frame.fetch_state == "ok")
 
--- Selector / profiles / settings / info paint.
+-- セレクタ／プロファイル／設定／情報の描画。
 for _, screen in ipairs(
         { "selector", "profiles", "settings", "info", "radar" }) do
     frame.screen_id = screen
@@ -289,7 +289,7 @@ for _, screen in ipairs(
     check("paint " .. screen, b.rects > 5, b.rects)
 end
 
--- Profile add/edit/delete via direct state calls.
+-- 状態への直接呼び出しによるプロファイル追加／編集／削除。
 frame:_save_edited_profile(nil, {
     name = "テスト空域", lat = "35.0", lon = "139.0",
     range_km = "30",
@@ -304,7 +304,7 @@ frame:_duplicate_profile(created)
 check("profile duplicated",
     #frame.profile_state.user_profiles == 2)
 
--- Map update for current profile (all tiles return fixture).
+-- 現在のプロファイルの地図更新（全タイルがフィクスチャを返す）。
 if tile_bytes then
     frame.screen_id = "settings"
     local tiles = frame:_map_update_targets("current")
@@ -321,7 +321,7 @@ if tile_bytes then
     local b = make_bb()
     frame:paintTo(b, 0, 0)
     check("radar paints with background", b.rects > 100, b.rects)
-    -- Second update: ETag 304 path.
+    -- 2回目の更新：ETag 304の経路。
     frame:_start_map_update(tiles)
     run_scheduled(300)
     check("map update 304 done", frame.map_update == nil)
@@ -332,7 +332,7 @@ else
     print("SKIP: no fixture tile for map update smoke")
 end
 
--- Close restores rotation and stops timers.
+-- 閉じると回転が復元され、タイマーが止まる。
 frame:close()
 check("frame closed", frame.closed)
 check("rotation restored", Screen._rot == 0, Screen._rot)

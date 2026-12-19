@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the Lua host tests through lupa (no system Lua needed).
+"""lupa経由でLuaホスト側テストを実行する（システムのLuaは不要）。
 
-Usage: python3 tests/run_tests.py [fixture.pbf]
-Requires: pip install lupa
-Exit code mirrors the Lua test result.
+使い方：python3 tests/run_tests.py [fixture.pbf]
+要件：pip install lupa
+終了コードはLuaテスト結果を反映する。
 """
 import pathlib
 import sys
@@ -19,7 +19,7 @@ def main() -> int:
               file=sys.stderr)
         return 2
     lua = LuaRuntime()
-    # os.exit in Lua raises in lupa; translate to exit code.
+    # Luaのos.exitはlupaでは例外になるため、終了コードへ変換する。
     fixture = sys.argv[1] if len(sys.argv) > 1 else \
         "phase0/tiles/10_897_407.pbf"
     lua.execute(
@@ -30,7 +30,7 @@ def main() -> int:
     os.chdir(ROOT)
     try:
         lua.execute(source)
-    except Exception as exc:  # os.exit(1) or a Lua error
+    except Exception as exc:  # os.exit(1)またはLuaエラー
         message = str(exc)
         if "exit" in message.lower():
             return 1

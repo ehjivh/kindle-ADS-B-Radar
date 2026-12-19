@@ -1,14 +1,14 @@
--- Minimal Mapbox Vector Tile (MVT/PBF) decoder for Phase 0 probing.
--- Pure Lua 5.1 / LuaJIT, no bit library: arithmetic only.
--- Decodes only the layers named in `wanted` (set table), and for each
--- feature keeps type, vt_code, vt_rdctg and geometry paths.
+-- Phase 0プローブ用の最小限のMapbox Vector Tile（MVT/PBF）デコーダ。
+-- 純Lua 5.1／LuaJIT、ビット演算ライブラリは使わず算術のみ。
+-- `wanted`（集合テーブル）で指定されたレイヤーだけをデコードし、各
+-- 地物について種別、vt_code、vt_rdctg、ジオメトリのパスを保持する。
 
 local sbyte = string.byte
 local ssub = string.sub
 
 local M = {}
 
--- Read a varint from buf at pos (1-based). Returns value, next_pos.
+-- bufのpos（1始まり）からvarintを読む。値と次の位置を返す。
 local function read_varint(buf, pos)
     local result = 0
     local shift = 1
@@ -23,10 +23,10 @@ local function read_varint(buf, pos)
     end
 end
 
--- Iterate protobuf fields in buf[start..finish].
+-- buf[start..finish]内のprotobufフィールドを走査する。
 -- fn(field_no, wire_type, value, vstart, vend):
---   wire 0: value is the varint; wire 2: value is nil and
---   buf[vstart..vend] is the payload; wire 1/5: skipped payload.
+--   wire 0：valueはvarint。wire 2：valueはnilで、
+--   buf[vstart..vend]がペイロード。wire 1／5：ペイロードを読み飛ばす。
 local function iter_fields(buf, start, finish, fn)
     local pos = start
     while pos <= finish do
@@ -58,8 +58,8 @@ local function zigzag(v)
     return -(v + 1) / 2
 end
 
--- Decode geometry command stream into paths.
--- Each path: { pts = {x1,y1,x2,y2,...}, closed = bool }
+-- ジオメトリのコマンド列をパスへデコードする。
+-- 各パス：{ pts = {x1,y1,x2,y2,...}, closed = 真偽値 }
 local function decode_geometry(buf, start, finish)
     local paths = {}
     local path = nil
@@ -70,7 +70,7 @@ local function decode_geometry(buf, start, finish)
         cmd_word, pos = read_varint(buf, pos)
         local cmd = cmd_word % 8
         local count = math.floor(cmd_word / 8)
-        if cmd == 1 or cmd == 2 then -- MoveTo / LineTo
+        if cmd == 1 or cmd == 2 then -- MoveTo／LineTo
             for _ = 1, count do
                 local dx, dy
                 dx, pos = read_varint(buf, pos)
@@ -106,7 +106,7 @@ local function parse_value(buf, start, finish)
         elseif field == 7 then
             value = (v ~= 0)
         end
-        -- float/double values (fields 2/3) are not needed here
+        -- float／double値（フィールド2／3）はここでは不要
     end)
     return value
 end
@@ -138,7 +138,7 @@ local function parse_layer(buf, start, finish, wanted)
         local paths = nil
         local tags = {}
         iter_fields(buf, fs, fe, function(field, wire, v, vs, ve)
-            if field == 2 then -- tags (packed)
+            if field == 2 then -- tags（パック形式）
                 if wire == 0 then
                     tags[#tags + 1] = v
                 else
@@ -153,7 +153,7 @@ local function parse_layer(buf, start, finish, wanted)
                 ftype = v
             elseif field == 4 then
                 if wire == 0 then
-                    -- non-packed geometry is not expected; ignore
+                    -- パックされていないジオメトリは想定しないため無視する
                 else
                     paths = decode_geometry(buf, vs, ve)
                 end
@@ -175,7 +175,7 @@ local function parse_layer(buf, start, finish, wanted)
 end
 
 -- decode(data, wanted) -> { layer_name = {extent=, features={...}}, ... },
--- plus a list of all layer names present.
+-- に加え、存在する全レイヤー名の一覧を返す。
 function M.decode(data, wanted)
     local layers = {}
     local present = {}

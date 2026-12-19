@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 0 probe: OurAirports CSV size, Japan subset, preset verification."""
+"""Phase 0プローブ：OurAirports CSVの容量、日本分、プリセット照合。"""
 import collections, csv, io, json, pathlib, time, urllib.request
 
 BASE = pathlib.Path(__file__).parent
@@ -42,7 +42,7 @@ out["jp_runways_with_endpoints"] = sum(
     1 for r in jp_rwy if r["le_latitude_deg"] and r["he_latitude_deg"])
 out["jp_runways_closed"] = sum(1 for r in jp_rwy if r["closed"] == "1")
 
-# extracted JSON size estimate (fields the plugin needs)
+# 抽出JSONの容量見積もり（プラグインが必要とする項目）
 extract = {
     "airports": [{"ident": a["ident"], "name": a["name"], "type": a["type"],
                   "lat": float(a["latitude_deg"]), "lon": float(a["longitude_deg"]),

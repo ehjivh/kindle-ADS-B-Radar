@@ -1,7 +1,7 @@
--- Host tests for adsbradar pure modules. No KOReader deps.
--- Run via tests/run_tests.py (lupa) or any Lua 5.1+ interpreter
--- from the repository root: lua tests/run_tests.lua
--- Optional arg: path to a sample .pbf tile fixture.
+-- adsbradarの純粋モジュールに対するホスト側テスト。KOReader依存なし。
+-- tests/run_tests.py（lupa）経由、またはリポジトリルートから任意の
+-- Lua 5.1以降のインタプリタで実行する：lua tests/run_tests.lua
+-- 任意引数：サンプル.pbfタイルフィクスチャへのパス。
 
 package.path = "adsbradar.koplugin/?.lua;" .. package.path
 
@@ -30,27 +30,27 @@ local function approx(a, b, tol)
 end
 
 --------------------------------------------------------------------------
--- Projection
+-- 投影
 --------------------------------------------------------------------------
 
 do
-    -- Center maps to origin.
+    -- 中心は原点へ写る。
     local x, y = Projection.forward(34.144528, 135.406139,
         34.144528, 135.406139)
     check("projection origin", x == 0 and y == 0)
 
-    -- Due north 1 degree: y ~111.19 km, x ~0.
+    -- 真北へ1度：yは約111.19km、xは約0。
     x, y = Projection.forward(34, 135, 35, 135)
     check("projection north", approx(x, 0, 0.01)
         and approx(y, 111.19, 0.5), y)
 
-    -- Due east at equator 1 degree: x ~111.19, y ~0.
+    -- 赤道上で真東へ1度：xは約111.19、yは約0。
     x, y = Projection.forward(0, 135, 0, 136)
     check("projection east equator", approx(x, 111.19, 0.5)
         and approx(y, 0, 0.01), x)
 
-    -- Distance from origin equals great-circle distance.
-    local lat, lon = 34.427299, 135.244003 -- RJBB from Misato
+    -- 原点からの距離は大円距離に等しい。
+    local lat, lon = 34.427299, 135.244003 -- みさと天文台からRJBB
     x, y = Projection.forward(34.144528, 135.406139, lat, lon)
     local dist, bearing = Projection.distance_bearing(
         34.144528, 135.406139, lat, lon)
@@ -61,13 +61,13 @@ do
     check("bearing Misato-KIX NW", bearing > 300 and bearing < 350,
         bearing)
 
-    -- Bearing cardinal points.
+    -- 方位の基本点。
     local _, b_north = Projection.distance_bearing(34, 135, 35, 135)
     local _, b_east = Projection.distance_bearing(0, 135, 0, 136)
     check("bearing north", approx(b_north, 0, 0.01), b_north)
     check("bearing east", approx(b_east, 90, 0.01), b_east)
 
-    -- Tile fraction round trip.
+    -- タイル小数座標の往復。
     local fx, fy = Projection.lonlat_to_tile_fraction(
         34.144528, 135.406139, 10)
     local lat2, lon2 = Projection.tile_fraction_to_lonlat(fx, fy, 10)
@@ -75,7 +75,7 @@ do
         approx(lat2, 34.144528, 1e-6)
         and approx(lon2, 135.406139, 1e-6))
 
-    -- Zoom mapping.
+    -- ズーム対応。
     check("zoom 10km", Projection.zoom_for_range(10) == 11)
     check("zoom 30km", Projection.zoom_for_range(30) == 10)
     check("zoom 50km", Projection.zoom_for_range(50) == 10)
@@ -83,7 +83,7 @@ do
     check("zoom 200km", Projection.zoom_for_range(200) == 8)
     check("zoom invalid", Projection.zoom_for_range(42) == nil)
 
-    -- Tile enumeration counts match Phase 0 (Misato center).
+    -- タイル列挙数がPhase 0と一致する（みさと天文台中心）。
     local expected = { [10] = 4, [30] = 9, [50] = 16,
         [100] = 16, [200] = 16 }
     for range_km, count in pairs(expected) do
@@ -96,7 +96,7 @@ do
         34.144528, 135.406139, Projection.RANGES_KM)
     check("tiles union 52", #all == 52, #all)
 
-    -- Center tile is included.
+    -- 中心タイルが含まれる。
     local cfx, cfy = Projection.lonlat_to_tile_fraction(
         34.144528, 135.406139, 11)
     local found = false
@@ -110,7 +110,7 @@ do
 end
 
 --------------------------------------------------------------------------
--- Simplification
+-- 簡略化
 --------------------------------------------------------------------------
 
 do
@@ -130,7 +130,7 @@ do
 end
 
 --------------------------------------------------------------------------
--- Profiles
+-- プロファイル
 --------------------------------------------------------------------------
 
 do
@@ -158,7 +158,7 @@ do
     check("validate negative coords ok",
         Profiles.validate("x", -33.9, -70.6, 30) ~= nil)
 
-    -- State encode/decode round trip with Japanese + user profile.
+    -- 日本語とユーザー作成プロファイルを含む状態の符号化／復号の往復。
     local state = Profiles.empty_state()
     state.current_id = "user_1"
     state.range_overrides["builtin_rjbb"] = 30
@@ -183,7 +183,7 @@ do
         check("override applied", rjbb.default_range_km == 30)
     end
 
-    -- Corrupt inputs are rejected, not silently repaired.
+    -- 破損入力は拒否し、黙って修復しない。
     check("corrupt json rejected",
         Profiles.decode_state("{not json") == nil)
     check("corrupt profile rejected", Profiles.decode_state(
@@ -192,7 +192,7 @@ do
     check("empty state decodes",
         Profiles.decode_state("{}") ~= nil)
 
-    -- JSON codec details.
+    -- JSONコーデックの細部。
     local v = Profiles.json_decode(
         '{"a":[1,2.5,"x\\n\\u7a7a"],"b":true,"c":null}')
     check("json decode", v.a[1] == 1 and v.a[2] == 2.5
@@ -202,7 +202,7 @@ do
 end
 
 --------------------------------------------------------------------------
--- Adsb
+-- 航空機データ
 --------------------------------------------------------------------------
 
 do
@@ -267,7 +267,7 @@ do
     check("label ground",
         Adsb.label_text(gnd, "ftkt") == "x GND")
 
-    -- Label priority: selected > near > low; collisions dropped.
+    -- ラベル優先順位：選択中＞近距離＞低高度。衝突は落とす。
     local items = {
         { ac = { hex = "a", callsign = "A", dist_km = 40,
                  alt_ft = 30000 }, x = 100, y = 100 },
@@ -294,7 +294,7 @@ do
 end
 
 --------------------------------------------------------------------------
--- Tile cache
+-- タイルキャッシュ
 --------------------------------------------------------------------------
 
 do
@@ -340,7 +340,7 @@ do
 end
 
 --------------------------------------------------------------------------
--- Background spans / LRU
+-- 背景スパン／LRU
 --------------------------------------------------------------------------
 
 do
@@ -385,7 +385,7 @@ do
 end
 
 --------------------------------------------------------------------------
--- MVT decode against the Phase 0 fixture tile (optional)
+-- Phase 0フィクスチャタイルに対するMVTデコード（任意）
 --------------------------------------------------------------------------
 
 do
@@ -427,7 +427,7 @@ do
         end
         check("mvt extract points sane",
             points > 1000 and points < 100000, points)
-        -- Cache round trip of real extracted geometry.
+        -- 実際に抽出したジオメトリのキャッシュ往復。
         local text = TileCache.encode(features, '"x"', 1)
         local back = TileCache.decode(text)
         check("mvt cache roundtrip", back ~= nil

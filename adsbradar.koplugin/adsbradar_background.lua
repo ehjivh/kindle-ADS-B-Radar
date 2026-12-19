@@ -1,20 +1,20 @@
 --[[--
-Background cache for adsbradar (SPEC 4.4).
+adsbradarの背景キャッシュ（仕様書4.4）。
 
-Design choice: instead of a packed 4-bit bitmap, the persistent
-background is stored as a list of horizontal spans
-(y, x, width, gray4). Reasons:
-  * Reading pixels back from a KOReader Blitbuffer is not an API
-    this plugin can rely on (paintLine already proved absent on
-    device), while spans are recorded during rendering itself.
-  * Backgrounds are mostly flat (sea fill, thin lines), so spans
-    compress well and repaint with paintRect calls only.
-  * The format is text and inspectable.
-In-session, main.lua additionally keeps an offscreen Blitbuffer
-and blits it when blitFrom is available; spans are the fallback
-and the persistent form. Entries are capped (MAX_ENTRIES, LRU)
-and each file is size-capped; oversized backgrounds are simply
-not cached.
+設計上の選択：4ビットパックのビットマップではなく、永続化する
+背景は水平スパンの一覧として保存する
+（y、x、幅、4ビット階調）。理由は次のとおりである：
+  * KOReaderのBlitbufferからピクセルを読み戻すことは、本プラグインが
+    依存できるAPIではない（paintLineが実機に無いことは確認済みである）。
+    一方、スパンは描画そのものの過程で記録できる。
+  * 背景は大部分が平坦（海の塗り、細線）であるため、スパンは
+    よく圧縮でき、paintRectの呼び出しだけで再描画できる。
+  * 形式はテキストであり、確認できる。
+セッション内では、main.luaが追加でオフスクリーンBlitbufferを保持し、
+blitFromが使える場合はそれを貼る。スパンはフォールバックであり、
+永続形式でもある。項目数には上限があり（MAX_ENTRIES、LRU）、
+各ファイルにも容量上限がある。大きすぎる背景は単に
+キャッシュしない。
 --]]--
 
 local Background = {}
@@ -22,8 +22,8 @@ local Background = {}
 Background.MAX_ENTRIES = 10
 Background.MAX_FILE_BYTES = 2 * 1024 * 1024
 
--- Gray levels used by the renderer, as 4-bit values (0=black,
--- 15=white). main.lua maps these to Blitbuffer colors.
+-- 描画側が使う階調を4ビット値で表す（0=黒、
+-- 15=白）。main.luaがこれらをBlitbufferの色へ対応付ける。
 Background.GRAY = {
     water_fill = 12,
     coast = 4,
@@ -34,18 +34,18 @@ Background.GRAY = {
     road = 10,
 }
 
--- Cache key: profile identity + center + range + effective layer
--- signature + pixel size. Any change produces a different key, so
--- stale backgrounds are never shown for edited profiles.
+-- キャッシュキー：プロファイルの同一性＋中心＋レンジ＋有効なレイヤー
+-- 署名＋ピクセル寸法。いずれかが変われば別のキーになるため、
+-- 編集済みプロファイルに古い背景が表示されることはない。
 function Background.key(profile, range_km, layer_sig, size_px)
     return string.format("%s|%.6f,%.6f|%d|%s|%d",
         profile.id, profile.lat, profile.lon,
         range_km, layer_sig, size_px)
 end
 
--- Filesystem-safe file name for a key (simple hash; collisions
--- only cost a regeneration because the key is stored in the file
--- header and verified on load).
+-- キーに対するファイルシステムで安全なファイル名（単純なハッシュ。衝突しても
+-- キーはファイルヘッダーに保存され読み込み時に検証されるため、
+-- 再生成の手間がかかるだけである）。
 function Background.file_name(key)
     local h1, h2 = 5381, 0
     for i = 1, #key do
@@ -55,9 +55,9 @@ function Background.file_name(key)
     return string.format("bg_%08x%08x.adbg", h1, h2)
 end
 
--- Merge spans: sort by (y, gray, x), merge overlapping/adjacent
--- spans of the same row and gray. Input spans are tables
--- {y=, x=, w=, g=}; returns a new list sorted by (y, x).
+-- スパンを統合する：（y、階調、x）で並べ替え、同じ行・同じ階調で
+-- 重なる／隣接するスパンを統合する。入力スパンは
+-- {y=, x=, w=, g=}のテーブルであり、（y、x）順の新しい一覧を返す。
 function Background.merge_spans(spans)
     local sorted = {}
     for _, s in ipairs(spans) do
@@ -103,7 +103,7 @@ function Background.encode(key, size_px, spans, created_at)
     return table.concat(lines, "\n") .. "\n"
 end
 
--- Returns spans, meta, or nil + error.
+-- スパンとメタ情報、またはnilとエラーを返す。
 function Background.decode(text)
     if type(text) ~= "string" then
         return nil, "not a string"
@@ -139,8 +139,8 @@ function Background.decode(text)
 end
 
 --------------------------------------------------------------------------
--- LRU index: list of {file=, key=, used=epoch}, most recent last.
--- Stored as text lines "used<TAB>file<TAB>key".
+-- LRU索引：{file=, key=, used=エポック秒}の一覧で、最新が末尾。
+-- テキスト行「used<TAB>file<TAB>key」として保存する。
 --------------------------------------------------------------------------
 
 function Background.index_encode(entries)
@@ -167,8 +167,8 @@ function Background.index_decode(text)
     return entries
 end
 
--- Touch (or add) an entry; returns the pruned list and a list of
--- evicted entries whose files the caller should delete.
+-- 項目に触れる（または追加する）。切り詰めた一覧と、呼び出し側が
+-- ファイルを削除すべき追い出し項目の一覧を返す。
 function Background.index_touch(entries, file, key, now, max_entries)
     local out = {}
     for _, e in ipairs(entries) do

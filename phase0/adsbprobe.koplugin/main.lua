@@ -1,10 +1,10 @@
 --[[--
-ADS-B Radar Phase 0 probe (device side).
+ADS-B Radar Phase 0プローブ（実機側）。
 
-Runs MVT decode + extraction + simplification benchmarks on bundled
-sample GSI tiles, measures line drawing into an offscreen
-Blitbuffer, writes the result to koreader/settings/adsbprobe/
-result.txt and shows a summary. No network access.
+同梱サンプルの国土地理院タイルについてMVTデコード＋抽出＋簡略化を計測し、
+オフスクリーンBlitbufferへの線描画を測り、結果を
+koreader/settings/adsbprobe/result.txtへ書き、
+概要を表示する。ネットワークは使わない。
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -37,9 +37,9 @@ local function read_file(path)
     return data
 end
 
--- Draw all kept paths of one tile into an offscreen buffer, scaled
--- from extent coordinates to 1000x1000. Returns seconds, segments,
--- and which drawing primitive was available.
+-- 1タイルの保持パスすべてを、extent座標から1000x1000へ拡大して
+-- オフスクリーンバッファへ描く。秒数、線分数、
+-- 使えた描画プリミティブを返す。
 local function draw_bench(data)
     local layers = MVT.decode(data, {
         WA = true, AdmBdry = true, RdCL = true, RailCL = true,
@@ -49,8 +49,8 @@ local function draw_bench(data)
     if not ok or not bb then
         return nil, 0, "no offscreen blitbuffer"
     end
-    -- Accessing a missing member of the FFI struct throws, so probe
-    -- with pcall (confirmed on device 2026-12-19: no paintLine).
+    -- FFI構造体の存在しないメンバーへのアクセスは例外になるため、
+    -- pcallで確認する（2026-12-19に実機で確認：paintLineは無い）。
     local ok_line, paint_line = pcall(function() return bb.paintLine end)
     local has_paint_line = ok_line and type(paint_line) == "function"
     local black = Blitbuffer.COLOR_BLACK
@@ -70,7 +70,7 @@ local function draw_bench(data)
                         if has_paint_line then
                             paint_line(bb, x1, y1, x2, y2, 1, black)
                         else
-                            -- Bresenham with 2x2 rects
+                            -- 2x2矩形によるBresenham描画
                             local dx = math.abs(x2 - x1)
                             local dy = -math.abs(y2 - y1)
                             local sx = x1 < x2 and 1 or -1

@@ -1,67 +1,42 @@
-# Kindle ADS-B Radar (`adsbradar.koplugin`)
+# Kindle ADS-B Radar（`adsbradar.koplugin`）
 
-KOReader plugin that shows aircraft around an arbitrary center coordinate
-or one of several registered preset airspaces, on an E-Ink radar screen
-with a background map generated on-device from the Geospatial Information
-Authority of Japan (GSI) optimized vector tiles.
+任意の中心座標、または登録済みの複数のプリセット空域を中心として航空機を表示するKOReaderプラグインである。E-Inkのレーダー画面に表示し、背景地図は国土地理院・最適化ベクトルタイルから端末内で生成する。
 
-Status: Phase 1 (MVP) implemented, v0.1.0. Host unit tests and a
-KOReader-mock smoke test pass; **on-device behavior is not yet verified**
-for this version. Phase 0 measurements (tile structure, on-device MVT
-decode and line drawing) are recorded in
-[phase0/REPORT.md](phase0/REPORT.md).
+状態：Phase 1（MVP）を実装済み、v0.1.0である。ホスト側ユニットテストとKOReaderモックによるスモークテストは合格しているが、**この版の実機動作は未検証**である。Phase 0の実測（タイル構成、実機でのMVTデコードと線描画）は[phase0/REPORT.md](phase0/REPORT.md)に記録した。
 
-- Specification: [SPEC.md](SPEC.md) (Japanese)
-- Phase 0 probe report: [phase0/REPORT.md](phase0/REPORT.md) (Japanese)
-- Device probe plugin: `phase0/adsbprobe.koplugin/`
+- 仕様書：[SPEC.md](SPEC.md)
+- Phase 0プローブ報告：[phase0/REPORT.md](phase0/REPORT.md)
+- 実機プローブ用プラグイン：`phase0/adsbprobe.koplugin/`
 
-## Install
+## 導入
 
-1. Copy the `adsbradar.koplugin` folder into KOReader's `plugins/`
-   directory on the device.
-2. Restart KOReader.
-3. Open **ADS-B Radar** from the tools menu.
+1. `adsbradar.koplugin` フォルダを、端末のKOReaderの `plugins/` ディレクトリへコピーする。
+2. KOReaderを再起動する。
+3. ツールメニューから **ADS-B Radar** を開く。
 
-The radar opens in landscape. Aircraft appear once Wi-Fi is connected.
-**The background map is empty until you run a map update** from
-Settings → 地図 → 現在の空域の地図を更新 (or 全空域の地図を更新).
-Tiles are fetched from GSI, extracted and simplified on the device,
-and cached under `koreader/settings/adsbradar/` together with
-`profiles.json` (editable on a PC over USB) and `settings.lua`.
-Nothing is downloaded automatically.
+レーダーは横置きで開く。Wi-Fiに接続されると航空機が表示される。**背景地図は、設定→地図→現在の空域の地図を更新（または全空域の地図を更新）を実行するまで空である。** タイルは国土地理院から取得し、端末内で抽出・簡略化して、`profiles.json`（USB接続時にPCで編集可能）と `settings.lua` とともに `koreader/settings/adsbradar/` 以下へキャッシュする。自動でダウンロードされるものはない。
 
-Phase 1 includes airspace profiles (8 built-in presets plus arbitrary
-coordinates), map update with ETag differential checks, the radar
-screen, and settings. Flight detail, route estimates, airport overlay,
-self-update, and ISS display are not included.
+Phase 1には、空域プロファイル（組み込みプリセット8件と任意座標）、ETagによる差分確認を伴う地図更新、レーダー画面、設定画面が含まれる。機体詳細、路線推定、空港オーバーレイ、自己更新、ISS表示は含まれない。
 
-## Data sources and terms
+## データ出典と利用条件
 
-This repository contains code only. No map tiles, aircraft data, route
-data, or airport datasets are bundled; each user fetches data from the
-original sources under their terms.
+このリポジトリに含まれるのはコードのみである。地図タイル、航空機データ、路線データ、空港データセットは同梱せず、各利用者が元の出典から、その条件の下で取得する。
 
-- Map: GSI optimized vector tiles, processed and displayed with
-  on-screen attribution.
-- Aircraft: adsb.fi Open Data. Personal, non-commercial use only, with
-  attribution. Do not use this plugin for commercial purposes or for
-  public display at a facility.
-- Route estimates (later phase): adsbdb.com. Shown as estimates only;
-  route data is not copied or redistributed.
-- Airports/runways (later phase): OurAirports (public domain),
-  extracted by the user.
+- 地図：国土地理院・最適化ベクトルタイル。加工して表示し、画面上に出典を表示する。
+- 航空機：adsb.fi Open Data。個人・非商用利用のみで、出典表示が必要である。商用目的や施設での公開展示には使わない。
+- 路線推定（後段フェーズ）：adsbdb.com。推定としてのみ表示し、路線データを複製・再配布しない。
+- 空港・滑走路（後段フェーズ）：OurAirports（パブリックドメイン）。利用者が抽出する。
 
-## Tests
+## テスト
 
-Host tests (pure Lua modules, no KOReader needed):
+ホスト側テスト（純Luaモジュール、KOReader不要）：
 
 ```sh
 pip install lupa
-python3 tests/run_tests.py    # unit tests
-python3 tests/run_smoke.py    # KOReader-mock smoke test
+python3 tests/run_tests.py    # ユニットテスト
+python3 tests/run_smoke.py    # KOReaderモックのスモークテスト
 ```
 
-## License
+## ライセンス
 
-MIT License. See [LICENSE](LICENSE). The license covers the code only;
-each data source remains under its own terms.
+MIT License。[LICENSE](LICENSE)を参照すること。ライセンスが及ぶのはコードのみであり、各データ出典にはそれぞれの条件が適用される。

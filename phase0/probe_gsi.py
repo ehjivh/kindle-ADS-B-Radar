@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Phase 0 probe: GSI optimal vector tiles around Misato Observatory / KIX."""
+"""Phase 0プローブ：みさと天文台／関空周辺の国土地理院・最適化ベクトルタイル。"""
 import collections, gzip, json, math, pathlib, time, urllib.request
 
 BASE = pathlib.Path(__file__).parent
-CENTER = (34.144528, 135.406139)  # Misato Observatory
+CENTER = (34.144528, 135.406139)  # みさと天文台
 RANGES = [(10, 11), (30, 10), (50, 10), (100, 9), (200, 8)]
 
 def tile_xy(lat, lon, z):
@@ -20,7 +20,7 @@ def tiles_for_range(lat, lon, km, z):
     x1, y0 = tile_xy(lat + dlat, lon + dlon, z)
     return [(z, x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)]
 
-# --- minimal protobuf / MVT parsing ---
+# --- 最小限のprotobuf／MVT解析 ---
 def read_varint(buf, pos):
     result = 0; shift = 0
     while True:
@@ -74,7 +74,7 @@ def parse_layer(buf):
     for fbuf in features:
         tags = []; geom = []; ftype = 0
         for field, wire, val in iter_fields(fbuf):
-            if field == 2:  # packed or repeated tags
+            if field == 2:  # パック形式または繰り返しのtags
                 if isinstance(val, int):
                     tags.append(val)
                 else:

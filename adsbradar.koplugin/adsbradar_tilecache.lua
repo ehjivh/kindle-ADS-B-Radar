@@ -1,19 +1,19 @@
 --[[--
-Shared vector tile cache for adsbradar (SPEC 4.4): extraction of
-the needed layers from a decoded MVT tile, simplification, and a
-versioned text cache format with checksum, one file per z/x/y.
+adsbradarの共有ベクタータイルキャッシュ（仕様書4.4）：デコード済み
+MVTタイルから必要レイヤーを抽出し、簡略化し、チェックサム付きの
+版番号付きテキストキャッシュ形式で、z/x/yごとに1ファイル保存する。
 
-Format v1 (text, so it can be inspected and repaired by hand):
+形式v1（テキストであり、手で確認・修復できる）：
   ADST1
   etag: <etag or ->
   fetched: <epoch>
-  checksum: <adler-ish sum of payload bytes>
-  <payload lines>
-Payload lines:
+  checksum: <ペイロードバイト列のAdler風合計>
+  <ペイロード行>
+ペイロード行：
   L <layer> <vt_code> <npaths>
-  P <closed 0/1> <npoints> x1 y1 ...   (one per path)
-Coordinates are tile extent units (extent 4096), already
-simplified. Layer names are the GSI source layer names.
+  P <閉じているか0/1> <点数> x1 y1 ...   （パスごとに1行）
+座標はタイルのextent単位（extent 4096）で、簡略化済みである。
+レイヤー名は国土地理院のソースレイヤー名である。
 --]]--
 
 local TileCache = {}
@@ -23,10 +23,10 @@ TileCache.WANTED_LAYERS = {
     RailCL = true, RvrCL = true,
 }
 
--- Keep rules from Phase 0 findings (REPORT.md section 1):
--- WA: sea/coast (51xx) and lakes (5231/5233/5242); river polygons
--- (5201 etc.) are dropped, they dominate the point count.
--- RdCL: national roads, expressways, prefectural roads only.
+-- Phase 0の知見による保持規則（REPORT.md第1章）：
+-- WA：海・海岸（51xx）と湖沼（5231／5233／5242）。河川ポリゴン
+-- （5201等）は点数を支配するため落とす。
+-- RdCL：国道、高速自動車国道等、都道府県道のみ。
 function TileCache.keep_feature(layer_name, feature)
     if layer_name == "WA" then
         local c = feature.vt_code or 0
@@ -40,14 +40,14 @@ function TileCache.keep_feature(layer_name, feature)
     return TileCache.WANTED_LAYERS[layer_name] == true
 end
 
--- Extract kept, simplified geometry from decoded MVT layers.
--- layers: output of adsbradar_mvt.decode. simplify_fn(pts, tol).
--- Returns a list of {layer=, vt_code=, paths={{closed=, pts=},...}}.
--- Paths of one feature stay grouped so polygon holes (islands in
--- the sea) fill correctly with the even-odd rule.
+-- デコード済みMVTレイヤーから、保持対象の簡略化済みジオメトリを抽出する。
+-- layers：adsbradar_mvt.decodeの出力。simplify_fn(pts, tol)。
+-- {layer=, vt_code=, paths={{closed=, pts=},...}}の一覧を返す。
+-- 1地物のパスはまとめて保持し、海の中の島のようなポリゴンの穴が
+-- 偶奇規則で正しく塗り分けられるようにする。
 function TileCache.extract(layers, tolerance, simplify_fn)
     local features = {}
-    -- Fixed layer order keeps cache files deterministic.
+    -- レイヤー順を固定し、キャッシュファイルを決定的に保つ。
     for _, layer_name in ipairs(
             { "WA", "AdmBdry", "RvrCL", "RailCL", "RdCL" }) do
         local layer = layers[layer_name]
@@ -82,7 +82,7 @@ function TileCache.extract(layers, tolerance, simplify_fn)
 end
 
 local function checksum(text)
-    -- Adler-32 style, arithmetic only (Lua 5.1 has no bit ops here).
+    -- Adler-32風、算術のみ（ここではLua 5.1にビット演算がない）。
     local a, b = 1, 0
     for i = 1, #text do
         a = (a + text:byte(i)) % 65521
@@ -121,8 +121,8 @@ function TileCache.encode(features, etag, fetched_at)
     return header .. "\n" .. payload
 end
 
--- Decode a cache file. Returns features, meta {etag=, fetched=},
--- or nil and an error message (corrupt cache: caller deletes it).
+-- キャッシュファイルをデコードする。地物とメタ情報{etag=, fetched=}、
+-- またはnilとエラーメッセージを返す（破損キャッシュは呼び出し側が削除する）。
 function TileCache.decode(text)
     if type(text) ~= "string" then
         return nil, "not a string"
@@ -130,7 +130,7 @@ function TileCache.decode(text)
     local header, payload = text:match(
         "^(ADST1\n.-\n)\n(.*)$")
     if not header then
-        -- Empty payload: header ends with the blank line.
+        -- 空のペイロード：ヘッダーは空行で終わる。
         header = text:match("^(ADST1\n.-\n)\n$")
         payload = ""
         if not header then
@@ -191,8 +191,8 @@ function TileCache.tile_key(z, x, y)
     return z .. "/" .. x .. "/" .. y
 end
 
--- Cache file path under the tiles directory. Flat naming
--- (z_x_y.adst) avoids creating per-zoom subdirectories.
+-- タイルディレクトリ配下のキャッシュファイルパス。平坦な命名
+-- （z_x_y.adst）により、ズームごとのサブディレクトリを作らない。
 function TileCache.tile_path(tiles_dir, z, x, y)
     return string.format("%s/%d_%d_%d.adst", tiles_dir, z, x, y)
 end

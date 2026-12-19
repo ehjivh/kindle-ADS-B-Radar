@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Phase 0 probe: adsb.fi radius endpoint at each radar range."""
+"""Phase 0プローブ：各レーダーレンジにおけるadsb.fi半径検索エンドポイント。"""
 import json, math, pathlib, statistics, time, urllib.request
 
 BASE = pathlib.Path(__file__).parent
-LAT, LON = 34.145, 135.406  # rounded to 3 decimals, as spec requires
+LAT, LON = 34.145, 135.406  # 仕様どおり小数第3位へ丸める
 RANGES_KM = [10, 30, 50, 100, 200]
 
 def fetch(dist_nm):
@@ -48,7 +48,7 @@ for km in RANGES_KM:
     print(km, "km dist", dist_nm, "NM status", status, len(raw), "bytes",
           f"{elapsed:.2f}s", "ac", len(ac), "pos", len(with_pos),
           "in_range", len(in_range), "ground", len(ground))
-    time.sleep(1.5)  # stay well under 1 req/s
+    time.sleep(1.5)  # 1回／秒を十分下回る間隔を保つ
 
 (BASE / "adsb.json").write_text(json.dumps(results, ensure_ascii=False, indent=1))
 print("wrote adsb.json")

@@ -1,11 +1,11 @@
 --[[--
-Pure geometry helpers for adsbradar: azimuthal equidistant projection
-centered on the airspace profile, tile enumeration, and polyline
-simplification. No KOReader dependencies; host-testable.
+adsbradar用の純粋な幾何補助：空域プロファイルを中心とする
+方位等距離投影、タイル列挙、折れ線の
+簡略化。KOReaderへの依存はなく、ホスト側でテスト可能である。
 
-Module names in this plugin carry the adsbradar_ prefix because
-package.loaded is shared across plugins (a plain "profiles" or
-"projection" could collide with another plugin's module).
+本プラグインのモジュール名にadsbradar_接頭辞を付けるのは、
+package.loadedがプラグイン間で共有されるためである（単なる"profiles"や
+"projection"では他プラグインのモジュールと衝突しうる）。
 --]]--
 
 local Projection = {}
@@ -13,13 +13,13 @@ local Projection = {}
 local R_EARTH_KM = 6371.0
 local rad = math.rad
 local deg = math.deg
--- LuaJIT (device) has math.atan2; Lua 5.3+ (host) folded it
--- into two-argument math.atan.
+-- LuaJIT（実機）にはmath.atan2があり、Lua 5.3以降（ホスト）では
+-- 2引数のmath.atanへ統合された。
 local atan2 = math.atan2 or math.atan
 
 Projection.RANGES_KM = { 10, 30, 50, 100, 200 }
 
--- Range -> zoom, fixed 1:1 (SPEC 4.3).
+-- レンジからズームへの対応、1対1で固定（仕様書4.3）。
 local ZOOM_FOR_RANGE = { [10] = 11, [30] = 10, [50] = 10,
     [100] = 9, [200] = 8 }
 
@@ -27,8 +27,8 @@ function Projection.zoom_for_range(range_km)
     return ZOOM_FOR_RANGE[range_km]
 end
 
--- Douglas-Peucker tolerance in tile extent units (extent 4096),
--- roughly one screen pixel at each zoom (Phase 0 bench values).
+-- タイルのextent単位（extent 4096）でのDouglas-Peucker許容誤差。
+-- 各ズームでおおむね画面1ピクセル相当（Phase 0の計測値）。
 local TOL_FOR_ZOOM = { [8] = 13, [9] = 13, [10] = 10, [11] = 5 }
 
 function Projection.tolerance_for_zoom(z)
@@ -39,10 +39,10 @@ function Projection.is_valid_range(range_km)
     return ZOOM_FOR_RANGE[range_km] ~= nil
 end
 
--- Azimuthal equidistant forward projection.
--- Returns x_km (east), y_km (north) relative to the center.
--- Distance from origin and bearing from origin are exact on the
--- sphere, which is what the range rings and bearing ticks mean.
+-- 方位等距離投影の順変換。
+-- 中心に対するx_km（東）とy_km（北）を返す。
+-- 原点からの距離と方位は球面上で正確であり、
+-- 距離リングと方位目盛りが意味するものと一致する。
 function Projection.forward(clat, clon, lat, lon)
     local phi0, phi = rad(clat), rad(lat)
     local dlambda = rad(lon - clon)
@@ -60,7 +60,7 @@ function Projection.forward(clat, clon, lat, lon)
     return x, y
 end
 
--- Great-circle distance (km) and initial bearing (degrees, 0=N).
+-- 大円距離（km）と初期方位（度、0=北）。
 function Projection.distance_bearing(clat, clon, lat, lon)
     local phi0, phi = rad(clat), rad(lat)
     local dlambda = rad(lon - clon)
@@ -75,7 +75,7 @@ function Projection.distance_bearing(clat, clon, lat, lon)
     return dist, bearing
 end
 
--- Web Mercator tile coordinates (fractional) for a lon/lat.
+-- 経緯度に対するWeb Mercatorタイル座標（小数）。
 function Projection.lonlat_to_tile_fraction(lat, lon, z)
     local n = 2 ^ z
     local x = (lon + 180) / 360 * n
@@ -85,7 +85,7 @@ function Projection.lonlat_to_tile_fraction(lat, lon, z)
     return x, y
 end
 
--- Inverse: fractional tile coordinates -> lon/lat.
+-- 逆変換：小数タイル座標から経緯度へ。
 function Projection.tile_fraction_to_lonlat(fx, fy, z)
     local n = 2 ^ z
     local lon = fx / n * 360 - 180
@@ -94,9 +94,9 @@ function Projection.tile_fraction_to_lonlat(fx, fy, z)
     return lat, lon
 end
 
--- Tiles covering the circle of range_km around the center
--- (bounding rectangle of the circle, SPEC 4.3).
--- Returns a list of {z=, x=, y=} sorted by x then y.
+-- 中心の周囲range_kmの円を覆うタイル
+-- （円の外接矩形、仕様書4.3）。
+-- x、次にyの順に並べた{z=, x=, y=}の一覧を返す。
 function Projection.tiles_for_range(clat, clon, range_km)
     local z = Projection.zoom_for_range(range_km)
     if not z then return {} end
@@ -125,8 +125,8 @@ function Projection.tiles_for_range(clat, clon, range_km)
     return tiles
 end
 
--- Union of tiles for several ranges (map update target set).
--- Returns list of {z,x,y} and a set keyed "z/x/y".
+-- 複数レンジ分のタイルの和集合（地図更新の対象集合）。
+-- {z,x,y}の一覧と、"z/x/y"をキーとする集合を返す。
 function Projection.tiles_for_ranges(clat, clon, ranges)
     local seen = {}
     local tiles = {}
@@ -148,8 +148,8 @@ function Projection.tiles_for_ranges(clat, clon, ranges)
     return tiles, seen
 end
 
--- Iterative Douglas-Peucker on flat pts {x1,y1,x2,y2,...}.
--- Returns a new flat array. (From the Phase 0 bench.)
+-- 平坦なpts {x1,y1,x2,y2,...}に対する反復版Douglas-Peucker。
+-- 新しい平坦配列を返す。（Phase 0の計測コードより。）
 function Projection.simplify(pts, tol)
     local n = #pts / 2
     if n <= 2 then return pts end

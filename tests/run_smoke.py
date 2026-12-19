@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the KOReader-mock smoke test through lupa."""
+"""lupa経由でKOReaderモックのスモークテストを実行する。"""
 import os
 import pathlib
 import sys

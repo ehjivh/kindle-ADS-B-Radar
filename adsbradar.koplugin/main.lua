@@ -1,13 +1,13 @@
 --[[--
-Kindle ADS-B Radar (adsbradar.koplugin) -- Phase 1 MVP (SPEC.md).
+Kindle ADS-B Radar（adsbradar.koplugin）――Phase 1 MVP（SPEC.md）。
 
-Landscape E-Ink radar: aircraft around an arbitrary or preset
-airspace center, background map generated on-device from GSI
-optimized vector tiles and cached. Aircraft data from adsb.fi
-(personal, non-commercial use only; not for facility display).
+横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
+背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
+キャッシュする。航空機データはadsb.fiから取得する
+（個人・非商用利用のみ。施設での公開展示には使わない）。
 
-Phase 1 scope: profiles, map update, radar, settings. No flight
-detail screen, no route lookup, no airport overlay, no self-update.
+Phase 1の範囲：プロファイル、地図更新、レーダー、設定。機体詳細画面、
+路線照会、空港オーバーレイ、自己更新はない。
 --]]--
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -27,10 +27,10 @@ local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
 local _ = require("gettext")
 
--- Internal modules must be required while main.lua loads: the plugin
--- folder is only on package.path during that window. Names carry
--- the adsbradar_ prefix because package.loaded is shared across
--- plugins (collision seen on device with ISC Remote, 2026-12-17).
+-- 内部モジュールはmain.luaの読み込み中にrequireしなければならない。
+-- プラグインフォルダがpackage.path上にあるのはその間だけである。名前には
+-- adsbradar_接頭辞を付ける。package.loadedがプラグイン間で共有され、
+-- 衝突が実機で確認されたためである（ISC Remote、2026-12-17）。
 local Profiles = require("adsbradar_profiles")
 local Adsb = require("adsbradar_adsb")
 local Projection = require("adsbradar_projection")
@@ -47,9 +47,9 @@ local GRAY = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_DARK_GRAY or BLACK
 local LIGHT_GRAY = Blitbuffer.COLOR_LIGHT_GRAY or GRAY
 local DARK_GRAY = Blitbuffer.COLOR_DARK_GRAY or GRAY
 
--- 4-bit gray (0=black .. 15=white) to Blitbuffer color. The named
--- constants cover the levels we use; anything else falls back to
--- the nearest named level. Exact shades are not load-bearing.
+-- 4ビット階調（0=黒〜15=白）からBlitbufferの色への変換。名前付き
+-- 定数は使用する階調を覆い、それ以外は最も近い名前付き階調へ
+-- 落とす。正確な濃淡は本質的ではない。
 local GRAY4 = {
     [0] = BLACK, [4] = DARK_GRAY, [6] = DARK_GRAY, [8] = GRAY,
     [9] = GRAY, [10] = LIGHT_GRAY, [12] = LIGHT_GRAY, [15] = WHITE,
@@ -62,23 +62,23 @@ local RANGES = Projection.RANGES_KM
 local BATTERY_STOP_PERCENT = 15
 
 local DEFAULTS = {
-    range_km = nil, -- nil: use profile default on open
+    range_km = nil, -- nil：開くときにプロファイルの既定値を使う
     write_back_range = true,
     max_labels = 20,
     show_ground = true,
-    units = "ftkt", -- or "metric"
-    layer_water = "auto", -- auto / on / off
+    units = "ftkt", -- または"metric"
+    layer_water = "auto", -- auto／on／off
     layer_admin = "auto",
     layer_road = "auto",
     layer_rail = "auto",
     layer_river = "auto",
     interval_mains = 20,
     interval_battery = 60,
-    power_mode = "auto", -- mains / battery / auto
+    power_mode = "auto", -- mains／battery／auto
 }
 
 --------------------------------------------------------------------------
--- Filesystem helpers
+-- ファイルシステム補助
 --------------------------------------------------------------------------
 
 local function data_dir()
@@ -97,7 +97,7 @@ local function read_file(path)
     return text
 end
 
--- Atomic save: write temp file in the same directory, then rename.
+-- 原子的な保存：同じディレクトリへ一時ファイルを書いてから名前を変更する。
 local function write_file_atomic(path, text)
     local tmp = path .. ".tmp"
     local f = io.open(tmp, "wb")
@@ -139,7 +139,7 @@ local function dir_file_count(dir)
 end
 
 --------------------------------------------------------------------------
--- Settings (settings.lua under settings/adsbradar/)
+-- 設定（settings/adsbradar/配下のsettings.lua）
 --------------------------------------------------------------------------
 
 local Settings = {}
@@ -170,7 +170,7 @@ function Settings:set(key, value)
 end
 
 --------------------------------------------------------------------------
--- Drawing helpers
+-- 描画補助
 --------------------------------------------------------------------------
 
 local function text_dimen(text, size, bold)
@@ -199,8 +199,8 @@ local function draw_text_centered(bb, text, cx, y, size, bold, color)
     return dimen
 end
 
--- Truncate with ellipsis to fit max_w (byte-wise; may cut a UTF-8
--- sequence, so back off to a lead byte boundary).
+-- max_wに収まるよう省略記号付きで切り詰める（バイト単位であり、UTF-8列を
+-- 切る可能性があるため、先行バイト境界まで戻す）。
 local function fit_text(text, size, bold, max_w)
     if text_dimen(text, size, bold).w <= max_w then
         return text
@@ -208,7 +208,7 @@ local function fit_text(text, size, bold, max_w)
     local s = text
     while #s > 0 do
         s = s:sub(1, #s - 1)
-        -- drop trailing UTF-8 continuation bytes
+        -- 末尾のUTF-8継続バイトを落とす
         while #s > 0 do
             local b = s:byte(#s)
             if b >= 0x80 and b < 0xC0 then
@@ -234,9 +234,9 @@ local function in_rect(x, y, rect)
         and y >= rect.y and y < rect.y + rect.h
 end
 
--- Bresenham line with square brush. Blitbuffer has no paintLine
--- on this device (confirmed Phase 0). When `spans` is given, each
--- brush stamp is also recorded as a span for the background cache.
+-- 正方形ブラシによるBresenham線。この実機のBlitbufferにはpaintLineが
+-- 無い（Phase 0で確認）。`spans`が与えられた場合、各ブラシの
+-- 押印は背景キャッシュ用のスパンとしても記録される。
 local function draw_line(bb, x1, y1, x2, y2, brush, color, spans, gray4)
     local dx = math.abs(x2 - x1)
     local dy = -math.abs(y2 - y1)
@@ -282,7 +282,7 @@ local function draw_circle(bb, cx, cy, r, brush, color)
 end
 
 --------------------------------------------------------------------------
--- HTTP (synchronous; fresh ltn12 sink per request, astroframe lesson)
+-- HTTP（同期。リクエストごとに新しいltn12シンクを使う。astroframeの教訓）
 --------------------------------------------------------------------------
 
 local function https_get(url, extra_headers, timeout_s)
@@ -336,7 +336,7 @@ end
 local function network_connected()
     local ok, NetworkMgr = pcall(require, "ui/network/manager")
     if not ok or not NetworkMgr then
-        return true -- unknown: let the request decide
+        return true -- 不明：リクエストに判断させる
     end
     if NetworkMgr.isConnected then
         local ok2, connected = pcall(function()
@@ -359,7 +359,7 @@ local function battery_info()
 end
 
 --------------------------------------------------------------------------
--- Frame widget
+-- フレームウィジェット
 --------------------------------------------------------------------------
 
 local Frame = InputContainer:extend{
@@ -377,17 +377,17 @@ function Frame:init()
     self.closed = false
     self.timers = {}
     self.buttons = {}
-    self.screen_id = "radar" -- radar / selector / profiles / settings / info
+    self.screen_id = "radar" -- radar／selector／profiles／settings／info
     self.generation = 0
     self.aircraft = {}
     self.selected_hex = nil
     self.fetched_at = nil
-    self.fetch_state = "idle" -- idle / fetching / ok / failed / offline / battery_stop
+    self.fetch_state = "idle" -- idle／fetching／ok／failed／offline／battery_stop
     self.fetch_error = nil
     self.failures = 0
     self.paint_count = 0
     self.bg = nil -- {key=, bb=, spans=, size=}
-    self.bg_state = "none" -- none / ready / missing / generating
+    self.bg_state = "none" -- none／ready／missing／generating
     self.map_update = nil
     self.notice = nil
     self:_load_profiles()
@@ -436,7 +436,7 @@ function Frame:_layout()
 end
 
 --------------------------------------------------------------------------
--- Profiles persistence
+-- プロファイルの永続化
 --------------------------------------------------------------------------
 
 function Frame:_profiles_path()
@@ -464,8 +464,8 @@ end
 function Frame:_save_profiles()
     ensure_dir(data_dir())
     if self.profiles_corrupt then
-        -- Never silently overwrite a corrupt file (SPEC 3.3):
-        -- move it aside first, only on an explicit user save.
+        -- 破損ファイルを黙って上書きしない（仕様書3.3）：
+        -- 明示的なユーザー保存時にのみ、まず退避する。
         local backup = self:_profiles_path()
             .. ".corrupt-" .. os.time()
         os.rename(self:_profiles_path(), backup)
@@ -506,7 +506,7 @@ function Frame:_select_profile(id, go_radar)
 end
 
 --------------------------------------------------------------------------
--- Power / keep-awake (astroframe pattern; restore on close)
+-- 電源／スリープ抑止（astroframe方式。閉じるときに復元する）
 --------------------------------------------------------------------------
 
 function Frame:_power_mode()
@@ -539,8 +539,8 @@ end
 
 function Frame:_stop_keep_awake()
     if not self._keep_awake then
-        -- Still clear preventScreenSaver once: a previous run may
-        -- have left it set. Not on every tick.
+        -- preventScreenSaverを一度だけ解除する：前回の実行で
+        -- 設定されたままの可能性があるためである。毎ティックではない。
         if Device:isKindle() and not self._ss_cleared then
             self._ss_cleared = true
             os.execute(
@@ -557,7 +557,7 @@ function Frame:_stop_keep_awake()
     end
 end
 
--- Sleep suppression only in mains mode while the radar is open.
+-- スリープ抑止は、レーダーが開いている間の常時給電モードでのみ行う。
 function Frame:_sync_keep_awake()
     if self:_power_mode() == "mains" then
         self:_start_keep_awake()
@@ -567,7 +567,7 @@ function Frame:_sync_keep_awake()
 end
 
 --------------------------------------------------------------------------
--- Timers
+-- タイマー
 --------------------------------------------------------------------------
 
 function Frame:_schedule(delay, fn)
@@ -590,7 +590,7 @@ function Frame:_cancel_timers()
     self.timers = {}
 end
 
--- 5-second tick: age display, power-mode re-evaluation, polling.
+-- 5秒ティック：経過表示、電源モードの再評価、取得。
 function Frame:_schedule_tick()
     self:_schedule(5, function()
         self:_sync_keep_awake()
@@ -614,12 +614,12 @@ function Frame:_schedule_poll(delay)
 end
 
 --------------------------------------------------------------------------
--- Layers
+-- レイヤー
 --------------------------------------------------------------------------
 
--- Effective layer visibility. Settings are auto/on/off; auto
--- follows SPEC 4.2 defaults (roads/railways off beyond 50 km,
--- rivers only within 50 km).
+-- 有効なレイヤー表示。設定はauto／on／offであり、autoは
+-- 仕様書4.2の既定に従う（道路・鉄道は50km超でOFF、
+-- 河川は50km以内でのみ表示）。
 function Frame:_layers_effective(range_km)
     local function eff(key, auto_on)
         local v = self.settings:get(key)
@@ -647,7 +647,7 @@ local function layer_signature(layers)
 end
 
 --------------------------------------------------------------------------
--- Tile cache IO
+-- タイルキャッシュ入出力
 --------------------------------------------------------------------------
 
 function Frame:_tiles_dir()
@@ -678,7 +678,7 @@ function Frame:_tile_cached(z, x, y)
     return false
 end
 
--- Does this profile have any cached tiles for the range?
+-- このプロファイルには、そのレンジのキャッシュ済みタイルがあるか。
 function Frame:_profile_map_state(profile, range_km)
     local tiles = Projection.tiles_for_range(
         profile.lat, profile.lon, range_km)
@@ -692,7 +692,7 @@ function Frame:_profile_map_state(profile, range_km)
 end
 
 --------------------------------------------------------------------------
--- Background generation / cache
+-- 背景生成／キャッシュ
 --------------------------------------------------------------------------
 
 function Frame:_bg_key()
@@ -710,7 +710,7 @@ function Frame:_ensure_background()
     end
     self:_free_bg()
     self.bg_state = "generating"
-    -- Let the placeholder paint before the synchronous render.
+    -- 同期描画の前に、プレースホルダーを描画させる。
     local gen = self.generation
     self:_schedule(0.3, function()
         if gen ~= self.generation then return end
@@ -737,7 +737,7 @@ function Frame:_generate_background()
     ensure_dir(self:_backgrounds_dir())
     local file = Background.file_name(key)
     local path = self:_backgrounds_dir() .. "/" .. file
-    -- Persistent span cache first.
+    -- まず永続スパキャッシュを使う。
     local text = read_file(path)
     if text then
         local spans, meta = Background.decode(text)
@@ -749,7 +749,7 @@ function Frame:_generate_background()
         end
         os.remove(path)
     end
-    -- Render from the shared tile cache.
+    -- 共有タイルキャッシュから描画する。
     local tiles = Projection.tiles_for_range(
         profile.lat, profile.lon, self.range_km)
     local have_any = false
@@ -762,7 +762,7 @@ function Frame:_generate_background()
         local py = size / 2 - y_km / self.range_km * (size / 2)
         return px, py
     end
-    -- Clip helper: intersect a horizontal span with the radar disc.
+    -- クリップ補助：水平スパンとレーダー円盤の交わりを求める。
     local function add_span(y, x0, x1, gray4)
         y = math.floor(y)
         if y < 0 or y >= size then return end
@@ -775,7 +775,7 @@ function Frame:_generate_background()
             spans[#spans + 1] = { y = y, x = lo, w = hi - lo + 1, g = gray4 }
         end
     end
-    -- Draw order: water fill, admin, river, rail, road, coast line.
+    -- 描画順：水域塗り、行政界、河川、鉄道、道路、海岸線。
     local draw_order = {
         { layer = "WA", kind = "fill" },
         { layer = "AdmBdry", kind = "line", on = layers.admin,
@@ -789,7 +789,7 @@ function Frame:_generate_background()
         { layer = "WA", kind = "coast", on = layers.water,
           gray4 = Background.GRAY.coast, brush = 3 },
     }
-    -- Load all tiles once.
+    -- 全タイルを一度に読み込む。
     local loaded = {}
     for _, t in ipairs(tiles) do
         local features = self:_load_tile(t.z, t.x, t.y)
@@ -805,9 +805,9 @@ function Frame:_generate_background()
     end
     for _, pass in ipairs(draw_order) do
         if pass.kind == "fill" and not layers.water then
-            -- skip
+            -- 読み飛ばす
         elseif pass.on == false then
-            -- skip
+            -- 読み飛ばす
         else
             for _, entry in ipairs(loaded) do
                 local t = entry.tile
@@ -858,7 +858,7 @@ function Frame:_generate_background()
     spans = Background.merge_spans(spans)
     self.bg = { key = key, spans = spans, size = size }
     self.bg_state = "ready"
-    -- Persist (size-capped; oversized backgrounds stay in memory).
+    -- 永続化する（容量上限付き。大きすぎる背景はメモリ内にとどまる）。
     local encoded = Background.encode(key, size, spans, os.time())
     if #encoded <= Background.MAX_FILE_BYTES then
         if write_file_atomic(path, encoded) then
@@ -868,8 +868,8 @@ function Frame:_generate_background()
     local _ = scale
 end
 
--- Scanline even-odd polygon fill into spans. All rings of the
--- feature are processed together so holes stay unfilled.
+-- 走査線の偶奇規則によるポリゴン塗りをスパンへ変換する。地物の
+-- 全リングをまとめて処理し、穴が塗られないようにする。
 function Frame:_fill_polygon_spans(screen_paths, add_span, gray4)
     local min_y, max_y = math.huge, -math.huge
     for _, sp in ipairs(screen_paths) do
@@ -915,7 +915,7 @@ function Frame:_line_spans(pts, closed, brush, gray4, add_span)
         local y1 = math.floor(pts[s * 2] + 0.5)
         local x2 = math.floor(pts[i2 * 2 - 1] + 0.5)
         local y2 = math.floor(pts[i2 * 2] + 0.5)
-        -- Bresenham into spans (no bb here).
+        -- スパンへのBresenham描画（ここではbbを使わない）。
         local dx = math.abs(x2 - x1)
         local dy = -math.abs(y2 - y1)
         local sx = x1 < x2 and 1 or -1
@@ -956,10 +956,10 @@ function Frame:_invalidate_backgrounds()
 end
 
 --------------------------------------------------------------------------
--- Map update (SPEC 4.5): tile-by-tile, progress, cancel, ETag.
--- Each tile is replaced atomically; cancelling or failing keeps
--- the previously cached tiles (already-updated tiles stay updated,
--- which is safe because every tile is self-consistent).
+-- 地図更新（仕様書4.5）：タイル単位、進捗、キャンセル、ETag。
+-- 各タイルは原子的に置換される。キャンセルや失敗では
+-- 既存のキャッシュ済みタイルが保持される（更新済みタイルは更新されたままであり、
+-- 各タイルが自己完結しているため安全である）。
 --------------------------------------------------------------------------
 
 function Frame:_map_update_targets(scope)
@@ -999,7 +999,7 @@ function Frame:_confirm_map_update(scope)
             uncached = uncached + 1
         end
     end
-    -- Phase 0 average tile was roughly 50 KB.
+    -- Phase 0でのタイル平均はおおむね50KBであった。
     local est_mb = uncached * 50 / 1024
     local dialog
     dialog = ConfirmBox:new{
@@ -1069,7 +1069,7 @@ function Frame:_map_update_step()
         mu.failures = mu.failures + 1
     end
     UIManager:setDirty(self, "ui")
-    -- One tile per tick so the UI (and cancel) stays responsive.
+    -- UI（とキャンセル）の応答性を保つため、1ティックに1タイル処理する。
     self:_schedule(0.05, function() self:_map_update_step() end)
 end
 
@@ -1132,7 +1132,7 @@ function Frame:_verify_tile_cache()
 end
 
 --------------------------------------------------------------------------
--- Aircraft fetch (SPEC chapter 5)
+-- 航空機取得（仕様書第5章）
 --------------------------------------------------------------------------
 
 function Frame:_fetch_now()
@@ -1157,7 +1157,7 @@ function Frame:_fetch_now()
     self.fetch_state = "fetching"
     UIManager:setDirty(self, "ui")
     local gen = self.generation
-    -- Let the fetching state paint before the synchronous request.
+    -- 同期リクエストの前に、取得中状態を描画させる。
     self:_schedule(0.5, function()
         if gen ~= self.generation then
             self:_fetch_now()
@@ -1177,7 +1177,7 @@ function Frame:_fetch_blocking(gen)
         self.range_km)
     local body, code, err = https_get(url, nil, 15)
     if gen ~= self.generation then
-        return -- profile/range changed meanwhile; discard
+        return -- その間にプロファイル／レンジが変わったため破棄する
     end
     if not body or code ~= 200 then
         self:_fetch_failed(err or ("HTTP " .. tostring(code)),
@@ -1204,7 +1204,7 @@ function Frame:_fetch_blocking(gen)
         show_ground = self.settings:get("show_ground"),
         interval_s = interval,
     })
-    -- Attach projection coordinates for drawing.
+    -- 描画用の投影座標を付ける。
     for _, ac in ipairs(self.aircraft) do
         ac.x_km, ac.y_km = Projection.forward(
             profile.lat, profile.lon, ac.lat, ac.lon)
@@ -1215,8 +1215,8 @@ function Frame:_fetch_blocking(gen)
     self.failures = 0
     self.paint_count = self.paint_count + 1
     if self.screen_id == "radar" then
-        -- Partial refresh normally; full every 30 fetches for
-        -- ghosting removal (SPEC chapter 7).
+        -- 通常は部分更新とし、残像除去のため取得30回ごとに
+        -- 全面更新する（仕様書第7章）。
         UIManager:setDirty(self,
             self.paint_count % 30 == 0 and "full" or "ui")
     end
@@ -1224,7 +1224,7 @@ function Frame:_fetch_blocking(gen)
 end
 
 function Frame:_fetch_failed(message, code)
-    -- Keep the previous result; show failure and age (SPEC 5.2).
+    -- 前回結果を保持し、失敗と経過時間を表示する（仕様書5.2）。
     self.fetch_state = "failed"
     self.fetch_error = message
     self.failures = self.failures + 1
@@ -1237,7 +1237,7 @@ function Frame:_fetch_failed(message, code)
 end
 
 --------------------------------------------------------------------------
--- Painting
+-- 描画
 --------------------------------------------------------------------------
 
 function Frame:paintTo(bb, x, y)
@@ -1270,7 +1270,7 @@ function Frame:paintTo(bb, x, y)
             draw_fit(bb, tostring(err), L.margin,
                 math.floor(L.h / 2), L.w - 2 * L.margin,
                 math.floor(26 * L.scale), false, BLACK)
-            -- The close button must survive paint errors.
+            -- 閉じるボタンは描画エラーでも生き残らなければならない。
             self.buttons = {}
             self:_paint_bottom_bar(bb, L)
         end)
@@ -1359,7 +1359,7 @@ function Frame:_paint_notice(bb, L, y)
 end
 
 --------------------------------------------------------------------------
--- Radar screen
+-- レーダー画面
 --------------------------------------------------------------------------
 
 function Frame:_fetch_status_text()
@@ -1383,7 +1383,7 @@ end
 function Frame:_paint_radar(bb, L)
     local profile = self:_current_profile()
     local scale = L.scale
-    -- Header: profile name (tap = selector), coords, status.
+    -- ヘッダー：プロファイル名（タップでセレクタ）、座標、状態。
     local name_size = math.floor(36 * scale)
     local name_text = fit_text(profile.name, name_size, true,
         L.w - L.panel_w - 2 * L.margin)
@@ -1419,12 +1419,12 @@ function Frame:_paint_radar(bb, L)
     bb:paintRect(L.margin, L.header_h - math.floor(8 * scale),
         L.w - 2 * L.margin, 3, BLACK)
 
-    -- Radar disc.
+    -- レーダー円盤。
     local cx, cy, r = L.radar_cx, L.radar_cy, L.radar_r
     if self.bg_state == "ready" and self.bg then
         self:_paint_background(bb, L)
     end
-    -- Range rings at 1/4 steps and bearing ticks every 30 degrees.
+    -- 4分の1刻みの距離リングと、30度ごとの方位目盛り。
     for i = 1, 4 do
         draw_circle(bb, cx, cy, math.floor(r * i / 4),
             i == 4 and 3 or 2, i == 4 and BLACK or GRAY)
@@ -1447,7 +1447,7 @@ function Frame:_paint_radar(bb, L)
     draw_text_centered(bb, "N", cx,
         cy - r - math.floor(40 * scale),
         math.floor(30 * scale), true, BLACK)
-    -- Center mark.
+    -- 中心マーク。
     bb:paintRect(cx - 3, cy - 3, 7, 7, BLACK)
 
     if self.bg_state == "missing" then
@@ -1475,9 +1475,9 @@ function Frame:_paint_background(bb, L)
     local size = self.bg.size
     local ox = L.radar_cx - math.floor(size / 2)
     local oy = L.radar_cy - math.floor(size / 2)
-    -- Fast path: blit the in-session offscreen buffer when the
-    -- API exists (probed with pcall; FFI member access throws
-    -- when absent, as paintLine proved).
+    -- 高速経路：APIが存在する場合はセッション内のオフスクリーンバッファを貼る
+    -- （pcallで確認する。FFIメンバーへのアクセスは、paintLineで判明したように、
+    -- 存在しない場合に例外になる）。
     if not self.bg.bb then
         local ok, off = pcall(Blitbuffer.new, size, size,
             Blitbuffer.TYPE_BB8)
@@ -1544,7 +1544,7 @@ function Frame:_paint_aircraft_symbol(bb, L, item)
     local color = ac.freshness == "stale" and GRAY or BLACK
     local selected = ac.hex == self.selected_hex
     if ac.ground then
-        -- Ground: hollow square (filled when selected).
+        -- 地上機：中抜き四角（選択時は塗りつぶし）。
         if selected then
             bb:paintRect(x - size, y - size, size * 2, size * 2, BLACK)
             bb:paintRect(x - size + 4, y - size + 4,
@@ -1556,7 +1556,7 @@ function Frame:_paint_aircraft_symbol(bb, L, item)
         bb:paintRect(x + size - 3, y - size, 3, size * 2, color)
         return
     end
-    -- Triangle pointing along track (0 = north).
+    -- 針路方向を指す三角形（0=北）。
     local heading = math.rad(ac.track_deg or 0)
     local function pt(angle, dist)
         return math.floor(x + dist * math.sin(angle) + 0.5),
@@ -1602,7 +1602,7 @@ function Frame:_paint_radar_panel(bb, L)
     self:_draw_button(bb, L, fetch_rect, "今すぐ取得", false,
         function() self:_fetch_now() end)
     y = y + btn_h + math.floor(28 * scale)
-    -- Selected aircraft summary (Phase 1: no detail screen).
+    -- 選択中航空機の概要（Phase 1：詳細画面なし）。
     draw_text(bb, "選択中", x, y, math.floor(24 * scale),
         true, DARK_GRAY)
     y = y + math.floor(42 * scale)
@@ -1641,7 +1641,7 @@ function Frame:_paint_radar_panel(bb, L)
             false, DARK_GRAY)
         y = y + math.floor(38 * scale)
     end
-    -- Attribution, always visible (SPEC 4.1 / 5.1).
+    -- 出典表示、常時表示（仕様書4.1／5.1）。
     local attr_size = math.floor(19 * scale)
     local attr_y = L.content_h - math.floor(76 * scale)
     draw_fit(bb, "地図: 国土地理院 最適化ベクトルタイル（加工）",
@@ -1674,7 +1674,7 @@ function Frame:_set_range(range_km)
 end
 
 --------------------------------------------------------------------------
--- Selector / profiles screens
+-- セレクタ／プロファイル画面
 --------------------------------------------------------------------------
 
 function Frame:_paint_selector(bb, L)
@@ -1861,8 +1861,8 @@ function Frame:_confirm_delete_profile(p)
     UIManager:show(dialog)
 end
 
--- Sequential editor: name -> latitude -> longitude -> range.
--- existing=nil creates a new user profile.
+-- 順次編集：名称→緯度→経度→レンジ。
+-- existing=nilの場合は新しいユーザー作成プロファイルを作る。
 function Frame:_edit_profile_dialog(existing)
     if not existing
             and #Profiles.all(self.profile_state)
@@ -1937,8 +1937,8 @@ function Frame:_save_edited_profile(existing, draft)
             end
         end
         self.notice = "更新した: " .. valid.name
-        -- Center may have moved: backgrounds are keyed by center,
-        -- so old ones simply stop matching; drop them anyway.
+        -- 中心が移動した可能性がある：背景は中心をキーとするため、
+        -- 古いものは単に一致しなくなるが、いずれにせよ削除する。
         self:_invalidate_backgrounds()
         if self.profile_state.current_id == existing.id then
             self.range_km = valid.default_range_km
@@ -1960,7 +1960,7 @@ function Frame:_save_edited_profile(existing, draft)
 end
 
 --------------------------------------------------------------------------
--- Settings / info screens
+-- 設定／情報画面
 --------------------------------------------------------------------------
 
 local function cycle_value(current, choices)
@@ -2229,7 +2229,7 @@ function Frame:_paint_info(bb, L)
 end
 
 --------------------------------------------------------------------------
--- Touch / close
+-- タッチ／閉じる
 --------------------------------------------------------------------------
 
 function Frame:onTap(ges)
@@ -2241,7 +2241,7 @@ function Frame:onTap(ges)
         end
     end
     if self.screen_id == "radar" and self.radar_items then
-        -- Select nearest aircraft within a generous radius.
+        -- 余裕のある半径内で最も近い航空機を選択する。
         local L = self:_layout()
         local best, best_dist = nil, math.floor(70 * L.scale)
         for _, item in ipairs(self.radar_items) do
@@ -2275,7 +2275,7 @@ function Frame:close()
 end
 
 function Frame:onCloseWidget()
-    -- Teardown when KOReader closes us without close().
+    -- close()を経ずにKOReaderが閉じた場合の後始末。
     self.closed = true
     if self.map_update then
         self.map_update.cancelled = true
@@ -2286,7 +2286,7 @@ function Frame:onCloseWidget()
 end
 
 --------------------------------------------------------------------------
--- Plugin
+-- プラグイン
 --------------------------------------------------------------------------
 
 local AdsBRadar = WidgetContainer:extend{
@@ -2322,7 +2322,7 @@ function AdsBRadar:open_frame()
             UIManager:setDirty("all", "full")
         end,
     }
-    -- Open on the default profile (SPEC 3.1).
+    -- 既定プロファイルで開く（仕様書3.1）。
     if frame.profile_state.default_id
             ~= frame.profile_state.current_id then
         frame:_select_profile(frame.profile_state.default_id, true)

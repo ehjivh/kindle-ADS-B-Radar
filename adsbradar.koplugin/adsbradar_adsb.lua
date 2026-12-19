@@ -1,13 +1,13 @@
 --[[--
-adsb.fi client logic for adsbradar (SPEC chapter 5): query URL
-construction, response normalization, range/ground/freshness
-filtering, and label selection. Pure Lua; the actual HTTPS request
-and JSON decoding live in main.lua so this stays host-testable.
+adsbradarのadsb.fiクライアント処理（仕様書第5章）：問い合わせURLの
+構築、応答の正規化、レンジ・地上機・鮮度による
+絞り込み、ラベル選択。純Luaであり、実際のHTTPSリクエストと
+JSONデコードはmain.lua側に置き、ここはホスト側でテスト可能に保つ。
 
-Terms reminder: adsb.fi Open Data is personal, non-commercial use
-only, 1 request/second max on public endpoints, attribution
-required. This plugin polls at >=10 s intervals and shows the
-attribution on screen.
+利用条件の再確認：adsb.fi Open Dataは個人・非商用利用のみで、
+公開エンドポイントは最大1回／秒、出典表示が
+必要である。本プラグインは10秒以上の間隔で取得し、画面に
+出典を表示する。
 --]]--
 
 local Adsb = {}
@@ -18,16 +18,16 @@ local function round3(v)
     return math.floor(v * 1000 + 0.5) / 1000
 end
 
--- Query radius in NM: display range converted, plus margin for the
--- rounded center and edge losses, capped at the API maximum.
+-- 問い合わせ半径（海里）：表示レンジを換算し、丸めた中心と
+-- 端の取りこぼしへの余裕を加え、APIの最大値で頭打ちにする。
 function Adsb.query_radius_nm(range_km)
     local nm = math.ceil(range_km / 1.852) + 2
     if nm > 250 then nm = 250 end
     return nm
 end
 
--- Center coordinates are rounded to 3 decimals (~100 m) for the
--- query; exact filtering happens locally (SPEC 3.5).
+-- 中心座標は問い合わせ時に小数第3位（約100m）へ丸め、
+-- 正確な絞り込みは端末側で行う（仕様書3.5）。
 function Adsb.build_url(clat, clon, range_km)
     return string.format(
         "https://opendata.adsb.fi/api/v3/lat/%.3f/lon/%.3f/dist/%d",
@@ -41,8 +41,8 @@ local function trim(s)
     return s
 end
 
--- Normalize one raw adsb.fi aircraft record. Returns nil when the
--- record has no position (never plotted, SPEC 5.3).
+-- adsb.fiの生の航空機レコード1件を正規化する。位置のない
+-- レコードではnilを返す（プロットしない、仕様書5.3）。
 function Adsb.normalize(raw)
     if type(raw) ~= "table" then return nil end
     local lat, lon = tonumber(raw.lat), tonumber(raw.lon)
@@ -71,9 +71,9 @@ function Adsb.normalize(raw)
     }
 end
 
--- Freshness class from seen_pos and the polling interval:
--- "fresh", "stale" (draw dimmed), or "drop" (do not draw).
--- Thresholds follow SPEC 5.2: dim past 1.5 intervals, drop past 3.
+-- seen_posと取得間隔から鮮度の区分を求める：
+-- "fresh"、"stale"（薄く描画）、"drop"（描画しない）。
+-- 閾値は仕様書5.2に従う：1.5間隔を超えたら薄く、3間隔を超えたら消す。
 function Adsb.freshness(seen_pos_s, interval_s)
     if seen_pos_s == nil then return "fresh" end
     local interval = interval_s or 20
@@ -82,10 +82,10 @@ function Adsb.freshness(seen_pos_s, interval_s)
     return "fresh"
 end
 
--- Filter a decoded response body ({ac = {...}}) to displayable
--- aircraft. distance_fn(lat, lon) -> km from the exact center.
+-- デコード済み応答本文（{ac = {...}}）を表示可能な
+-- 航空機へ絞り込む。distance_fn(lat, lon)は正確な中心からのkmを返す。
 -- opts: { range_km=, show_ground=bool, interval_s= }
--- Each result gains dist_km and freshness fields.
+-- 各結果にdist_kmとfreshnessのフィールドが付く。
 function Adsb.filter(body, distance_fn, opts)
     local out = {}
     if type(body) ~= "table" or type(body.ac) ~= "table" then
@@ -108,8 +108,8 @@ function Adsb.filter(body, distance_fn, opts)
     return out
 end
 
--- Label text: callsign (or registration / hex), altitude, speed.
--- units: "ftkt" (default) or "metric".
+-- ラベル文字列：コールサイン（または登録番号／16進アドレス）、高度、速度。
+-- 単位："ftkt"（既定）または"metric"。
 function Adsb.label_text(ac, units)
     local name = ac.callsign or ac.registration or ac.hex
     local parts = { name }
@@ -139,12 +139,12 @@ function Adsb.label_text(ac, units)
     return table.concat(parts, " ")
 end
 
--- Choose which aircraft get labels (SPEC 5.3): selected first,
--- then closer to center, then lower altitude. Collision avoidance
--- drops lower-priority labels whose rect overlaps an accepted one.
--- items: list of {ac=, x=, y=} screen positions.
--- measure_fn(text) -> w, h. Returns a set keyed by item index,
--- and label rects keyed the same way.
+-- ラベルを付ける航空機を選ぶ（仕様書5.3）：選択中を最優先とし、
+-- 次に中心に近い順、次に低高度順。衝突回避では、採用済みラベルと
+-- 矩形が重なる低優先ラベルを落とす。
+-- items：画面位置{ac=, x=, y=}の一覧。
+-- measure_fn(text)は幅と高さを返す。項目番号をキーとする集合と、
+-- 同じく項目番号をキーとするラベル矩形を返す。
 function Adsb.select_labels(items, max_labels, selected_hex,
         units, measure_fn)
     local order = {}
@@ -192,8 +192,8 @@ function Adsb.select_labels(items, max_labels, selected_hex,
     return chosen, rects
 end
 
--- Exponential backoff delay after n consecutive failures,
--- capped, never below the normal interval.
+-- 連続失敗n回後の指数バックオフ遅延。
+-- 上限付きで、通常間隔を下回らない。
 function Adsb.backoff_delay(interval_s, failures)
     if failures <= 0 then return interval_s end
     local delay = interval_s * (2 ^ math.min(failures, 4))
