@@ -1,0 +1,2342 @@
+--[[--
+Kindle ADS-B Radar (adsbradar.koplugin) -- Phase 1 MVP (SPEC.md).
+
+Landscape E-Ink radar: aircraft around an arbitrary or preset
+airspace center, background map generated on-device from GSI
+optimized vector tiles and cached. Aircraft data from adsb.fi
+(personal, non-commercial use only; not for facility display).
+
+Phase 1 scope: profiles, map update, radar, settings. No flight
+detail screen, no route lookup, no airport overlay, no self-update.
+--]]--
+
+local Blitbuffer = require("ffi/blitbuffer")
+local ConfirmBox = require("ui/widget/confirmbox")
+local DataStorage = require("datastorage")
+local Device = require("device")
+local Font = require("ui/font")
+local Geom = require("ui/geometry")
+local InfoMessage = require("ui/widget/infomessage")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local InputDialog = require("ui/widget/inputdialog")
+local LuaSettings = require("luasettings")
+local PluginShare = require("pluginshare")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local _ = require("gettext")
+
+-- Internal modules must be required while main.lua loads: the plugin
+-- folder is only on package.path during that window. Names carry
+-- the adsbradar_ prefix because package.loaded is shared across
+-- plugins (collision seen on device with ISC Remote, 2026-12-17).
+local Profiles = require("adsbradar_profiles")
+local Adsb = require("adsbradar_adsb")
+local Projection = require("adsbradar_projection")
+local MVT = require("adsbradar_mvt")
+local TileCache = require("adsbradar_tilecache")
+local Background = require("adsbradar_background")
+
+local Screen = Device.screen
+local VERSION = "0.1.0"
+
+local BLACK = Blitbuffer.COLOR_BLACK
+local WHITE = Blitbuffer.COLOR_WHITE
+local GRAY = Blitbuffer.COLOR_GRAY or Blitbuffer.COLOR_DARK_GRAY or BLACK
+local LIGHT_GRAY = Blitbuffer.COLOR_LIGHT_GRAY or GRAY
+local DARK_GRAY = Blitbuffer.COLOR_DARK_GRAY or GRAY
+
+-- 4-bit gray (0=black .. 15=white) to Blitbuffer color. The named
+-- constants cover the levels we use; anything else falls back to
+-- the nearest named level. Exact shades are not load-bearing.
+local GRAY4 = {
+    [0] = BLACK, [4] = DARK_GRAY, [6] = DARK_GRAY, [8] = GRAY,
+    [9] = GRAY, [10] = LIGHT_GRAY, [12] = LIGHT_GRAY, [15] = WHITE,
+}
+local function gray4_color(g)
+    return GRAY4[g] or GRAY
+end
+
+local RANGES = Projection.RANGES_KM
+local BATTERY_STOP_PERCENT = 15
+
+local DEFAULTS = {
+    range_km = nil, -- nil: use profile default on open
+    write_back_range = true,
+    max_labels = 20,
+    show_ground = true,
+    units = "ftkt", -- or "metric"
+    layer_water = "auto", -- auto / on / off
+    layer_admin = "auto",
+    layer_road = "auto",
+    layer_rail = "auto",
+    layer_river = "auto",
+    interval_mains = 20,
+    interval_battery = 60,
+    power_mode = "auto", -- mains / battery / auto
+}
+
+--------------------------------------------------------------------------
+-- Filesystem helpers
+--------------------------------------------------------------------------
+
+local function data_dir()
+    return DataStorage:getFullDataDir() .. "/settings/adsbradar"
+end
+
+local function ensure_dir(dir)
+    os.execute("mkdir -p '" .. dir:gsub("'", "'\\''") .. "'")
+end
+
+local function read_file(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local text = f:read("*a")
+    f:close()
+    return text
+end
+
+-- Atomic save: write temp file in the same directory, then rename.
+local function write_file_atomic(path, text)
+    local tmp = path .. ".tmp"
+    local f = io.open(tmp, "wb")
+    if not f then return false end
+    f:write(text)
+    f:close()
+    if not os.rename(tmp, path) then
+        os.remove(tmp)
+        return false
+    end
+    return true
+end
+
+local function shell_output(cmd)
+    local ok, out = pcall(function()
+        local pipe = io.popen(cmd .. " 2>/dev/null")
+        if not pipe then return nil end
+        local text = pipe:read("*a")
+        pipe:close()
+        return text
+    end)
+    if not ok or not out then return nil end
+    out = out:gsub("%s+$", "")
+    if out == "" then return nil end
+    return out
+end
+
+local function dir_size_kb(dir)
+    local out = shell_output("du -sk '" .. dir:gsub("'", "'\\''") .. "'")
+    if not out then return nil end
+    return tonumber(out:match("^(%d+)"))
+end
+
+local function dir_file_count(dir)
+    local out = shell_output(
+        "ls -1 '" .. dir:gsub("'", "'\\''") .. "' | wc -l")
+    if not out then return nil end
+    return tonumber(out:match("(%d+)"))
+end
+
+--------------------------------------------------------------------------
+-- Settings (settings.lua under settings/adsbradar/)
+--------------------------------------------------------------------------
+
+local Settings = {}
+Settings.__index = Settings
+
+function Settings:new()
+    ensure_dir(data_dir())
+    local o = {
+        store = LuaSettings:open(data_dir() .. "/settings.lua"),
+        data = {},
+    }
+    setmetatable(o, self)
+    for k, v in pairs(DEFAULTS) do
+        local saved = o.store:readSetting(k)
+        o.data[k] = saved ~= nil and saved or v
+    end
+    return o
+end
+
+function Settings:get(key)
+    return self.data[key]
+end
+
+function Settings:set(key, value)
+    self.data[key] = value
+    self.store:saveSetting(key, value)
+    self.store:flush()
+end
+
+--------------------------------------------------------------------------
+-- Drawing helpers
+--------------------------------------------------------------------------
+
+local function text_dimen(text, size, bold)
+    local face = Font:getFace(bold and "tfont" or "cfont", size)
+    local w = TextWidget:new{ text = text, face = face }
+    local dimen = w:getSize()
+    if w.free then w:free() end
+    return dimen
+end
+
+local function draw_text(bb, text, x, y, size, bold, color)
+    local face = Font:getFace(bold and "tfont" or "cfont", size)
+    local w = TextWidget:new{
+        text = text, face = face, fgcolor = color or BLACK,
+    }
+    local dimen = w:getSize()
+    w:paintTo(bb, x, y)
+    if w.free then w:free() end
+    return dimen
+end
+
+local function draw_text_centered(bb, text, cx, y, size, bold, color)
+    local dimen = text_dimen(text, size, bold)
+    draw_text(bb, text, math.floor(cx - dimen.w / 2), y,
+        size, bold, color)
+    return dimen
+end
+
+-- Truncate with ellipsis to fit max_w (byte-wise; may cut a UTF-8
+-- sequence, so back off to a lead byte boundary).
+local function fit_text(text, size, bold, max_w)
+    if text_dimen(text, size, bold).w <= max_w then
+        return text
+    end
+    local s = text
+    while #s > 0 do
+        s = s:sub(1, #s - 1)
+        -- drop trailing UTF-8 continuation bytes
+        while #s > 0 do
+            local b = s:byte(#s)
+            if b >= 0x80 and b < 0xC0 then
+                s = s:sub(1, #s - 1)
+            else
+                break
+            end
+        end
+        if text_dimen(s .. "…", size, bold).w <= max_w then
+            return s .. "…"
+        end
+    end
+    return "…"
+end
+
+local function draw_fit(bb, text, x, y, max_w, size, bold, color)
+    return draw_text(bb, fit_text(text, size, bold, max_w),
+        x, y, size, bold, color)
+end
+
+local function in_rect(x, y, rect)
+    return rect and x >= rect.x and x < rect.x + rect.w
+        and y >= rect.y and y < rect.y + rect.h
+end
+
+-- Bresenham line with square brush. Blitbuffer has no paintLine
+-- on this device (confirmed Phase 0). When `spans` is given, each
+-- brush stamp is also recorded as a span for the background cache.
+local function draw_line(bb, x1, y1, x2, y2, brush, color, spans, gray4)
+    local dx = math.abs(x2 - x1)
+    local dy = -math.abs(y2 - y1)
+    local sx = x1 < x2 and 1 or -1
+    local sy = y1 < y2 and 1 or -1
+    local err = dx + dy
+    local x, y = x1, y1
+    local half = math.floor(brush / 2)
+    while true do
+        if bb then
+            bb:paintRect(x - half, y - half, brush, brush, color)
+        end
+        if spans then
+            spans[#spans + 1] = {
+                y = y - half, x = x - half, w = brush, g = gray4,
+            }
+            if brush > 1 then
+                for i = 1, brush - 1 do
+                    spans[#spans + 1] = {
+                        y = y - half + i, x = x - half,
+                        w = brush, g = gray4,
+                    }
+                end
+            end
+        end
+        if x == x2 and y == y2 then break end
+        local e2 = 2 * err
+        if e2 >= dy then err = err + dy; x = x + sx end
+        if e2 <= dx then err = err + dx; y = y + sy end
+    end
+end
+
+local function draw_circle(bb, cx, cy, r, brush, color)
+    local steps = math.max(36, math.floor(2 * math.pi * r / 4))
+    local px, py = cx + r, cy
+    for i = 1, steps do
+        local a = 2 * math.pi * i / steps
+        local x = math.floor(cx + r * math.cos(a) + 0.5)
+        local y = math.floor(cy + r * math.sin(a) + 0.5)
+        draw_line(bb, px, py, x, y, brush, color)
+        px, py = x, y
+    end
+end
+
+--------------------------------------------------------------------------
+-- HTTP (synchronous; fresh ltn12 sink per request, astroframe lesson)
+--------------------------------------------------------------------------
+
+local function https_get(url, extra_headers, timeout_s)
+    local ok_mod, https = pcall(require, "ssl.https")
+    if not ok_mod then
+        return nil, nil, "ssl.https unavailable"
+    end
+    local ltn12 = require("ltn12")
+    local ok_sock, socket = pcall(require, "socket")
+    if ok_sock and socket then
+        socket.TIMEOUT = timeout_s or 15
+    end
+    if https.TIMEOUT then
+        https.TIMEOUT = timeout_s or 15
+    end
+    for _ = 1, 5 do
+        local chunks = {}
+        local headers = {
+            ["User-Agent"] = "adsbradar/" .. VERSION
+                .. " (Kindle; personal, non-commercial)",
+        }
+        if extra_headers then
+            for k, v in pairs(extra_headers) do
+                headers[k] = v
+            end
+        end
+        local ok, code, resp_headers = https.request{
+            url = url,
+            sink = ltn12.sink.table(chunks),
+            redirect = false,
+            headers = headers,
+        }
+        if not ok then
+            return nil, nil, tostring(code)
+        end
+        if code == 200 or code == 304 then
+            return table.concat(chunks), code, resp_headers
+        end
+        local location = resp_headers
+            and (resp_headers.location or resp_headers.Location)
+        if (code == 301 or code == 302 or code == 303
+                or code == 307 or code == 308) and location then
+            url = location
+        else
+            return nil, code, "HTTP " .. tostring(code)
+        end
+    end
+    return nil, nil, "redirect loop"
+end
+
+local function network_connected()
+    local ok, NetworkMgr = pcall(require, "ui/network/manager")
+    if not ok or not NetworkMgr then
+        return true -- unknown: let the request decide
+    end
+    if NetworkMgr.isConnected then
+        local ok2, connected = pcall(function()
+            return NetworkMgr:isConnected()
+        end)
+        if ok2 then return connected and true or false end
+    end
+    return true
+end
+
+local function battery_info()
+    local ok, capacity, charging = pcall(function()
+        local powerd = Device:getPowerDevice()
+        return powerd:getCapacity(), powerd:isCharging()
+    end)
+    if not ok or capacity == nil then
+        return nil, false
+    end
+    return capacity, charging
+end
+
+--------------------------------------------------------------------------
+-- Frame widget
+--------------------------------------------------------------------------
+
+local Frame = InputContainer:extend{
+    name = "adsbradar_frame",
+    plugin = nil,
+    on_close = nil,
+}
+
+function Frame:init()
+    self.dimen = Geom:new{
+        x = 0, y = 0,
+        w = Screen:getWidth(), h = Screen:getHeight(),
+    }
+    self.settings = Settings:new()
+    self.closed = false
+    self.timers = {}
+    self.buttons = {}
+    self.screen_id = "radar" -- radar / selector / profiles / settings / info
+    self.generation = 0
+    self.aircraft = {}
+    self.selected_hex = nil
+    self.fetched_at = nil
+    self.fetch_state = "idle" -- idle / fetching / ok / failed / offline / battery_stop
+    self.fetch_error = nil
+    self.failures = 0
+    self.paint_count = 0
+    self.bg = nil -- {key=, bb=, spans=, size=}
+    self.bg_state = "none" -- none / ready / missing / generating
+    self.map_update = nil
+    self.notice = nil
+    self:_load_profiles()
+    local profile = self:_current_profile()
+    self.range_km = profile.default_range_km
+    self:registerTouchZones({
+        {
+            id = "adsbradar_tap",
+            ges = "tap",
+            screen_zone = { ratio_x = 0, ratio_y = 0,
+                ratio_w = 1, ratio_h = 1 },
+            handler = function(ges) return self:onTap(ges) end,
+        },
+    })
+    self:_sync_keep_awake()
+    if self.profiles_corrupt then
+        self.notice = "profiles.json が壊れているため、組み込み"
+            .. "プリセットで起動した。ファイルは上書きしていない。"
+    end
+    self:_schedule(0.3, function()
+        self:_ensure_background()
+        self:_fetch_now()
+    end)
+    self:_schedule_tick()
+end
+
+function Frame:_layout()
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local scale = math.min(w / 1448, h / 1072)
+    local header_h = math.floor(76 * scale)
+    local bar_h = math.floor(72 * scale)
+    local panel_w = math.floor(360 * scale)
+    local radar_size = math.min(w - panel_w, h - header_h - bar_h)
+        - math.floor(24 * scale)
+    return {
+        w = w, h = h, scale = scale,
+        header_h = header_h, bar_h = bar_h,
+        content_h = h - bar_h,
+        margin = math.floor(36 * scale),
+        panel_w = panel_w,
+        radar_cx = math.floor((w - panel_w) / 2),
+        radar_cy = header_h
+            + math.floor((h - header_h - bar_h) / 2),
+        radar_r = math.floor(radar_size / 2),
+    }
+end
+
+--------------------------------------------------------------------------
+-- Profiles persistence
+--------------------------------------------------------------------------
+
+function Frame:_profiles_path()
+    return data_dir() .. "/profiles.json"
+end
+
+function Frame:_load_profiles()
+    ensure_dir(data_dir())
+    local text = read_file(self:_profiles_path())
+    self.profiles_corrupt = false
+    if not text then
+        self.profile_state = Profiles.empty_state()
+        return
+    end
+    local state, err = Profiles.decode_state(text)
+    if not state then
+        logger.warn("adsbradar: profiles.json corrupt:", err)
+        self.profile_state = Profiles.empty_state()
+        self.profiles_corrupt = true
+        return
+    end
+    self.profile_state = state
+end
+
+function Frame:_save_profiles()
+    ensure_dir(data_dir())
+    if self.profiles_corrupt then
+        -- Never silently overwrite a corrupt file (SPEC 3.3):
+        -- move it aside first, only on an explicit user save.
+        local backup = self:_profiles_path()
+            .. ".corrupt-" .. os.time()
+        os.rename(self:_profiles_path(), backup)
+        self.profiles_corrupt = false
+        self.notice = "壊れた profiles.json を退避した: " .. backup
+    end
+    write_file_atomic(self:_profiles_path(),
+        Profiles.encode_state(self.profile_state))
+end
+
+function Frame:_current_profile()
+    local p = Profiles.find(self.profile_state,
+        self.profile_state.current_id)
+    if not p then
+        p = Profiles.all(self.profile_state)[1]
+        self.profile_state.current_id = p.id
+    end
+    return p
+end
+
+function Frame:_select_profile(id, go_radar)
+    local p = Profiles.find(self.profile_state, id)
+    if not p then return end
+    self.profile_state.current_id = id
+    self:_save_profiles()
+    self.range_km = p.default_range_km
+    self.selected_hex = nil
+    self.aircraft = {}
+    self.fetched_at = nil
+    self.failures = 0
+    self.generation = self.generation + 1
+    if go_radar then
+        self.screen_id = "radar"
+    end
+    self:_ensure_background()
+    UIManager:setDirty(self, "full")
+    self:_schedule(0.3, function() self:_fetch_now() end)
+end
+
+--------------------------------------------------------------------------
+-- Power / keep-awake (astroframe pattern; restore on close)
+--------------------------------------------------------------------------
+
+function Frame:_power_mode()
+    local mode = self.settings:get("power_mode")
+    if mode ~= "auto" then return mode end
+    local _, charging = battery_info()
+    return charging and "mains" or "battery"
+end
+
+function Frame:_interval()
+    if self:_power_mode() == "mains" then
+        return self.settings:get("interval_mains") or 20
+    end
+    return self.settings:get("interval_battery") or 60
+end
+
+function Frame:_start_keep_awake()
+    if self._keep_awake then return end
+    self._prev_pause_auto_suspend = PluginShare.pause_auto_suspend
+    self._prev_keepalive = PluginShare.keepalive
+    PluginShare.pause_auto_suspend = true
+    PluginShare.keepalive = true
+    self._ss_cleared = false
+    if Device:isKindle() then
+        os.execute(
+            "lipc-set-prop com.lab126.powerd preventScreenSaver 1")
+    end
+    self._keep_awake = true
+end
+
+function Frame:_stop_keep_awake()
+    if not self._keep_awake then
+        -- Still clear preventScreenSaver once: a previous run may
+        -- have left it set. Not on every tick.
+        if Device:isKindle() and not self._ss_cleared then
+            self._ss_cleared = true
+            os.execute(
+                "lipc-set-prop com.lab126.powerd preventScreenSaver 0")
+        end
+        return
+    end
+    self._keep_awake = false
+    PluginShare.pause_auto_suspend = self._prev_pause_auto_suspend
+    PluginShare.keepalive = self._prev_keepalive
+    if Device:isKindle() then
+        os.execute(
+            "lipc-set-prop com.lab126.powerd preventScreenSaver 0")
+    end
+end
+
+-- Sleep suppression only in mains mode while the radar is open.
+function Frame:_sync_keep_awake()
+    if self:_power_mode() == "mains" then
+        self:_start_keep_awake()
+    else
+        self:_stop_keep_awake()
+    end
+end
+
+--------------------------------------------------------------------------
+-- Timers
+--------------------------------------------------------------------------
+
+function Frame:_schedule(delay, fn)
+    local task
+    task = function()
+        self.timers[task] = nil
+        if not self.closed then
+            fn()
+        end
+    end
+    self.timers[task] = true
+    UIManager:scheduleIn(delay, task)
+    return task
+end
+
+function Frame:_cancel_timers()
+    for task in pairs(self.timers) do
+        UIManager:unschedule(task)
+    end
+    self.timers = {}
+end
+
+-- 5-second tick: age display, power-mode re-evaluation, polling.
+function Frame:_schedule_tick()
+    self:_schedule(5, function()
+        self:_sync_keep_awake()
+        if self.screen_id == "radar" then
+            UIManager:setDirty(self, "ui")
+        end
+        self:_schedule_tick()
+    end)
+end
+
+function Frame:_schedule_poll(delay)
+    if self.poll_task then
+        UIManager:unschedule(self.poll_task)
+        self.timers[self.poll_task] = nil
+        self.poll_task = nil
+    end
+    self.poll_task = self:_schedule(delay, function()
+        self.poll_task = nil
+        self:_fetch_now()
+    end)
+end
+
+--------------------------------------------------------------------------
+-- Layers
+--------------------------------------------------------------------------
+
+-- Effective layer visibility. Settings are auto/on/off; auto
+-- follows SPEC 4.2 defaults (roads/railways off beyond 50 km,
+-- rivers only within 50 km).
+function Frame:_layers_effective(range_km)
+    local function eff(key, auto_on)
+        local v = self.settings:get(key)
+        if v == "on" then return true end
+        if v == "off" then return false end
+        return auto_on
+    end
+    return {
+        water = eff("layer_water", true),
+        admin = eff("layer_admin", true),
+        road = eff("layer_road", range_km <= 50),
+        rail = eff("layer_rail", range_km <= 50),
+        river = eff("layer_river", range_km <= 50),
+    }
+end
+
+local function layer_signature(layers)
+    return table.concat({
+        layers.water and "W" or "-",
+        layers.admin and "A" or "-",
+        layers.road and "D" or "-",
+        layers.rail and "L" or "-",
+        layers.river and "R" or "-",
+    })
+end
+
+--------------------------------------------------------------------------
+-- Tile cache IO
+--------------------------------------------------------------------------
+
+function Frame:_tiles_dir()
+    return data_dir() .. "/tiles"
+end
+
+function Frame:_backgrounds_dir()
+    return data_dir() .. "/backgrounds"
+end
+
+function Frame:_load_tile(z, x, y)
+    local path = TileCache.tile_path(self:_tiles_dir(), z, x, y)
+    local text = read_file(path)
+    if not text then return nil end
+    local features, meta = TileCache.decode(text)
+    if not features then
+        logger.warn("adsbradar: corrupt tile cache", path, meta)
+        os.remove(path)
+        return nil
+    end
+    return features, meta
+end
+
+function Frame:_tile_cached(z, x, y)
+    local f = io.open(
+        TileCache.tile_path(self:_tiles_dir(), z, x, y), "rb")
+    if f then f:close() return true end
+    return false
+end
+
+-- Does this profile have any cached tiles for the range?
+function Frame:_profile_map_state(profile, range_km)
+    local tiles = Projection.tiles_for_range(
+        profile.lat, profile.lon, range_km)
+    local have = 0
+    for _, t in ipairs(tiles) do
+        if self:_tile_cached(t.z, t.x, t.y) then
+            have = have + 1
+        end
+    end
+    return have, #tiles
+end
+
+--------------------------------------------------------------------------
+-- Background generation / cache
+--------------------------------------------------------------------------
+
+function Frame:_bg_key()
+    local L = self:_layout()
+    local layers = self:_layers_effective(self.range_km)
+    return Background.key(self:_current_profile(), self.range_km,
+        layer_signature(layers), L.radar_r * 2), L, layers
+end
+
+function Frame:_ensure_background()
+    local key = self:_bg_key()
+    if self.bg and self.bg.key == key then
+        self.bg_state = "ready"
+        return
+    end
+    self:_free_bg()
+    self.bg_state = "generating"
+    -- Let the placeholder paint before the synchronous render.
+    local gen = self.generation
+    self:_schedule(0.3, function()
+        if gen ~= self.generation then return end
+        local ok, err = pcall(self._generate_background, self)
+        if not ok then
+            logger.warn("adsbradar: background failed:", err)
+            self.bg_state = "missing"
+        end
+        UIManager:setDirty(self, "full")
+    end)
+end
+
+function Frame:_free_bg()
+    if self.bg and self.bg.bb and self.bg.bb.free then
+        pcall(function() self.bg.bb:free() end)
+    end
+    self.bg = nil
+end
+
+function Frame:_generate_background()
+    local key, L, layers = self:_bg_key()
+    local profile = self:_current_profile()
+    local size = L.radar_r * 2
+    ensure_dir(self:_backgrounds_dir())
+    local file = Background.file_name(key)
+    local path = self:_backgrounds_dir() .. "/" .. file
+    -- Persistent span cache first.
+    local text = read_file(path)
+    if text then
+        local spans, meta = Background.decode(text)
+        if spans and meta.key == key and meta.size == size then
+            self.bg = { key = key, spans = spans, size = size }
+            self:_bg_index_touch(file, key)
+            self.bg_state = "ready"
+            return
+        end
+        os.remove(path)
+    end
+    -- Render from the shared tile cache.
+    local tiles = Projection.tiles_for_range(
+        profile.lat, profile.lon, self.range_km)
+    local have_any = false
+    local spans = {}
+    local scale = L.scale
+    local function to_screen(lat, lon)
+        local x_km, y_km = Projection.forward(
+            profile.lat, profile.lon, lat, lon)
+        local px = size / 2 + x_km / self.range_km * (size / 2)
+        local py = size / 2 - y_km / self.range_km * (size / 2)
+        return px, py
+    end
+    -- Clip helper: intersect a horizontal span with the radar disc.
+    local function add_span(y, x0, x1, gray4)
+        y = math.floor(y)
+        if y < 0 or y >= size then return end
+        local dy = y - size / 2
+        local dx_max = math.sqrt(math.max(0,
+            (size / 2) ^ 2 - dy * dy))
+        local lo = math.max(math.floor(x0), math.ceil(size / 2 - dx_max))
+        local hi = math.min(math.floor(x1), math.floor(size / 2 + dx_max))
+        if hi >= lo then
+            spans[#spans + 1] = { y = y, x = lo, w = hi - lo + 1, g = gray4 }
+        end
+    end
+    -- Draw order: water fill, admin, river, rail, road, coast line.
+    local draw_order = {
+        { layer = "WA", kind = "fill" },
+        { layer = "AdmBdry", kind = "line", on = layers.admin,
+          gray4 = Background.GRAY.admin, brush = 2 },
+        { layer = "RvrCL", kind = "line", on = layers.river,
+          gray4 = Background.GRAY.river, brush = 2 },
+        { layer = "RailCL", kind = "line", on = layers.rail,
+          gray4 = Background.GRAY.rail, brush = 2 },
+        { layer = "RdCL", kind = "line", on = layers.road,
+          gray4 = Background.GRAY.road, brush = 2 },
+        { layer = "WA", kind = "coast", on = layers.water,
+          gray4 = Background.GRAY.coast, brush = 3 },
+    }
+    -- Load all tiles once.
+    local loaded = {}
+    for _, t in ipairs(tiles) do
+        local features = self:_load_tile(t.z, t.x, t.y)
+        if features then
+            have_any = true
+            loaded[#loaded + 1] = { tile = t, features = features }
+        end
+    end
+    if not have_any then
+        self.bg = nil
+        self.bg_state = "missing"
+        return
+    end
+    for _, pass in ipairs(draw_order) do
+        if pass.kind == "fill" and not layers.water then
+            -- skip
+        elseif pass.on == false then
+            -- skip
+        else
+            for _, entry in ipairs(loaded) do
+                local t = entry.tile
+                for _, f in ipairs(entry.features) do
+                    if f.layer == pass.layer then
+                        local screen_paths = {}
+                        for _, path in ipairs(f.paths) do
+                            local pts = {}
+                            for i = 1, #path.pts, 2 do
+                                local fx = t.x + path.pts[i] / 4096
+                                local fy = t.y
+                                    + path.pts[i + 1] / 4096
+                                local lat, lon = Projection
+                                    .tile_fraction_to_lonlat(
+                                        fx, fy, t.z)
+                                local px, py = to_screen(lat, lon)
+                                pts[#pts + 1] = px
+                                pts[#pts + 1] = py
+                            end
+                            screen_paths[#screen_paths + 1] = {
+                                closed = path.closed, pts = pts,
+                            }
+                        end
+                        if pass.kind == "fill" then
+                            self:_fill_polygon_spans(screen_paths,
+                                add_span,
+                                Background.GRAY.water_fill)
+                        elseif pass.kind == "coast" then
+                            if f.vt_code >= 5100
+                                    and f.vt_code < 5200 then
+                                for _, sp in ipairs(screen_paths) do
+                                    self:_line_spans(sp.pts, sp.closed,
+                                        pass.brush, pass.gray4,
+                                        add_span)
+                                end
+                            end
+                        else
+                            for _, sp in ipairs(screen_paths) do
+                                self:_line_spans(sp.pts, sp.closed,
+                                    pass.brush, pass.gray4, add_span)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    spans = Background.merge_spans(spans)
+    self.bg = { key = key, spans = spans, size = size }
+    self.bg_state = "ready"
+    -- Persist (size-capped; oversized backgrounds stay in memory).
+    local encoded = Background.encode(key, size, spans, os.time())
+    if #encoded <= Background.MAX_FILE_BYTES then
+        if write_file_atomic(path, encoded) then
+            self:_bg_index_touch(file, key)
+        end
+    end
+    local _ = scale
+end
+
+-- Scanline even-odd polygon fill into spans. All rings of the
+-- feature are processed together so holes stay unfilled.
+function Frame:_fill_polygon_spans(screen_paths, add_span, gray4)
+    local min_y, max_y = math.huge, -math.huge
+    for _, sp in ipairs(screen_paths) do
+        for i = 2, #sp.pts, 2 do
+            if sp.pts[i] < min_y then min_y = sp.pts[i] end
+            if sp.pts[i] > max_y then max_y = sp.pts[i] end
+        end
+    end
+    if min_y == math.huge then return end
+    for y = math.floor(min_y), math.floor(max_y) do
+        local nodes = {}
+        for _, sp in ipairs(screen_paths) do
+            local pts = sp.pts
+            local n = #pts / 2
+            if n >= 3 then
+                local j = n
+                for i = 1, n do
+                    local xi, yi = pts[i * 2 - 1], pts[i * 2]
+                    local xj, yj = pts[j * 2 - 1], pts[j * 2]
+                    if (yi < y and yj >= y)
+                            or (yj < y and yi >= y) then
+                        nodes[#nodes + 1] = xi
+                            + (y - yi) / (yj - yi) * (xj - xi)
+                    end
+                    j = i
+                end
+            end
+        end
+        table.sort(nodes)
+        for i = 1, #nodes - 1, 2 do
+            add_span(y, nodes[i], nodes[i + 1], gray4)
+        end
+    end
+end
+
+function Frame:_line_spans(pts, closed, brush, gray4, add_span)
+    local n = #pts / 2
+    if n < 2 then return end
+    local segments = closed and n or n - 1
+    for s = 1, segments do
+        local i2 = s % n + 1
+        local x1 = math.floor(pts[s * 2 - 1] + 0.5)
+        local y1 = math.floor(pts[s * 2] + 0.5)
+        local x2 = math.floor(pts[i2 * 2 - 1] + 0.5)
+        local y2 = math.floor(pts[i2 * 2] + 0.5)
+        -- Bresenham into spans (no bb here).
+        local dx = math.abs(x2 - x1)
+        local dy = -math.abs(y2 - y1)
+        local sx = x1 < x2 and 1 or -1
+        local sy = y1 < y2 and 1 or -1
+        local err = dx + dy
+        local x, y = x1, y1
+        local half = math.floor(brush / 2)
+        while true do
+            for b = 0, brush - 1 do
+                add_span(y - half + b, x - half, x - half + brush - 1,
+                    gray4)
+            end
+            if x == x2 and y == y2 then break end
+            local e2 = 2 * err
+            if e2 >= dy then err = err + dy; x = x + sx end
+            if e2 <= dx then err = err + dx; y = y + sy end
+        end
+    end
+end
+
+function Frame:_bg_index_touch(file, key)
+    local index_path = self:_backgrounds_dir() .. "/index.txt"
+    local entries = Background.index_decode(read_file(index_path))
+    local pruned, evicted = Background.index_touch(
+        entries, file, key, os.time())
+    for _, e in ipairs(evicted) do
+        os.remove(self:_backgrounds_dir() .. "/" .. e.file)
+    end
+    write_file_atomic(index_path, Background.index_encode(pruned))
+end
+
+function Frame:_invalidate_backgrounds()
+    self:_free_bg()
+    self.bg_state = "none"
+    local dir = self:_backgrounds_dir()
+    os.execute("rm -f '" .. dir:gsub("'", "'\\''") .. "'/*.adbg '"
+        .. dir:gsub("'", "'\\''") .. "/index.txt'")
+end
+
+--------------------------------------------------------------------------
+-- Map update (SPEC 4.5): tile-by-tile, progress, cancel, ETag.
+-- Each tile is replaced atomically; cancelling or failing keeps
+-- the previously cached tiles (already-updated tiles stay updated,
+-- which is safe because every tile is self-consistent).
+--------------------------------------------------------------------------
+
+function Frame:_map_update_targets(scope)
+    local profiles
+    if scope == "all" then
+        profiles = Profiles.all(self.profile_state)
+    else
+        profiles = { self:_current_profile() }
+    end
+    local seen = {}
+    local tiles = {}
+    for _, p in ipairs(profiles) do
+        local list = Projection.tiles_for_ranges(
+            p.lat, p.lon, RANGES)
+        for _, t in ipairs(list) do
+            local key = TileCache.tile_key(t.z, t.x, t.y)
+            if not seen[key] then
+                seen[key] = true
+                tiles[#tiles + 1] = t
+            end
+        end
+    end
+    return tiles, profiles
+end
+
+function Frame:_confirm_map_update(scope)
+    if self.map_update then
+        UIManager:show(InfoMessage:new{
+            text = "地図更新が実行中である。",
+        })
+        return
+    end
+    local tiles, profiles = self:_map_update_targets(scope)
+    local uncached = 0
+    for _, t in ipairs(tiles) do
+        if not self:_tile_cached(t.z, t.x, t.y) then
+            uncached = uncached + 1
+        end
+    end
+    -- Phase 0 average tile was roughly 50 KB.
+    local est_mb = uncached * 50 / 1024
+    local dialog
+    dialog = ConfirmBox:new{
+        text = string.format(
+            "地図を更新する。\n対象空域: %d件\n"
+            .. "対象タイル: %d枚（未取得 %d枚）\n"
+            .. "概算取得量: 約%.1f MB\n"
+            .. "取得済みタイルはETagで差分確認する。",
+            #profiles, #tiles, uncached, est_mb),
+        ok_text = "更新する",
+        cancel_text = "やめる",
+        ok_callback = function()
+            UIManager:close(dialog)
+            self:_start_map_update(tiles)
+        end,
+        cancel_callback = function()
+            UIManager:close(dialog)
+        end,
+    }
+    UIManager:show(dialog)
+end
+
+function Frame:_start_map_update(tiles)
+    ensure_dir(self:_tiles_dir())
+    self.map_update = {
+        tiles = tiles, index = 0,
+        downloaded_bytes = 0, failures = 0,
+        updated = 0, unchanged = 0,
+        cancelled = false,
+    }
+    UIManager:setDirty(self, "full")
+    self:_schedule(0.3, function() self:_map_update_step() end)
+end
+
+function Frame:_map_update_step()
+    local mu = self.map_update
+    if not mu then return end
+    if mu.cancelled or mu.index >= #mu.tiles then
+        local summary
+        if mu.cancelled then
+            summary = string.format(
+                "地図更新を中止した。完了 %d／%d枚、失敗 %d件。"
+                .. "旧キャッシュは保持されている。",
+                mu.index, #mu.tiles, mu.failures)
+        else
+            summary = string.format(
+                "地図更新が完了した。更新 %d枚、変更なし %d枚、"
+                .. "失敗 %d件、取得 %.1f MB。",
+                mu.updated, mu.unchanged, mu.failures,
+                mu.downloaded_bytes / 1048576)
+        end
+        self.map_update = nil
+        self.notice = summary
+        if mu.updated > 0 then
+            self:_invalidate_backgrounds()
+            self:_ensure_background()
+        end
+        UIManager:setDirty(self, "full")
+        return
+    end
+    mu.index = mu.index + 1
+    local t = mu.tiles[mu.index]
+    local ok, err = pcall(self._map_update_tile, self, t, mu)
+    if not ok then
+        logger.warn("adsbradar: tile update failed:",
+            t.z, t.x, t.y, err)
+        mu.failures = mu.failures + 1
+    end
+    UIManager:setDirty(self, "ui")
+    -- One tile per tick so the UI (and cancel) stays responsive.
+    self:_schedule(0.05, function() self:_map_update_step() end)
+end
+
+function Frame:_map_update_tile(t, mu)
+    local _, meta = self:_load_tile(t.z, t.x, t.y)
+    local headers = nil
+    if meta and meta.etag then
+        headers = { ["If-None-Match"] = meta.etag }
+    end
+    local url = string.format(
+        "https://cyberjapandata.gsi.go.jp/xyz/"
+        .. "optimal_bvmap-v1/%d/%d/%d.pbf", t.z, t.x, t.y)
+    local body, code, resp_headers = https_get(url, headers, 20)
+    if code == 304 then
+        mu.unchanged = mu.unchanged + 1
+        return
+    end
+    if not body or code ~= 200 then
+        mu.failures = mu.failures + 1
+        return
+    end
+    mu.downloaded_bytes = mu.downloaded_bytes + #body
+    local layers = MVT.decode(body, TileCache.WANTED_LAYERS)
+    local features = TileCache.extract(layers,
+        Projection.tolerance_for_zoom(t.z), Projection.simplify)
+    local etag = resp_headers
+        and (resp_headers.etag or resp_headers.ETag)
+    local encoded = TileCache.encode(features, etag, os.time())
+    local path = TileCache.tile_path(self:_tiles_dir(), t.z, t.x, t.y)
+    if write_file_atomic(path, encoded) then
+        mu.updated = mu.updated + 1
+    else
+        mu.failures = mu.failures + 1
+    end
+end
+
+function Frame:_verify_tile_cache()
+    local dir = self:_tiles_dir()
+    local listing = shell_output(
+        "ls -1 '" .. dir:gsub("'", "'\\''") .. "'")
+    local ok_count, bad_count = 0, 0
+    if listing then
+        for name in listing:gmatch("[^\n]+") do
+            if name:match("%.adst$") then
+                local text = read_file(dir .. "/" .. name)
+                local features = text and TileCache.decode(text)
+                if features then
+                    ok_count = ok_count + 1
+                else
+                    bad_count = bad_count + 1
+                    os.remove(dir .. "/" .. name)
+                end
+            end
+        end
+    end
+    self.notice = string.format(
+        "キャッシュ検証: 正常 %d件、破損 %d件（削除済み）。",
+        ok_count, bad_count)
+    UIManager:setDirty(self, "full")
+end
+
+--------------------------------------------------------------------------
+-- Aircraft fetch (SPEC chapter 5)
+--------------------------------------------------------------------------
+
+function Frame:_fetch_now()
+    if self.closed or self.map_update then
+        self:_schedule_poll(self:_interval())
+        return
+    end
+    local capacity, charging = battery_info()
+    if self:_power_mode() == "battery" and not charging
+            and capacity and capacity < BATTERY_STOP_PERCENT then
+        self.fetch_state = "battery_stop"
+        UIManager:setDirty(self, "ui")
+        self:_schedule_poll(300)
+        return
+    end
+    if not network_connected() then
+        self.fetch_state = "offline"
+        UIManager:setDirty(self, "ui")
+        self:_schedule_poll(self:_interval())
+        return
+    end
+    self.fetch_state = "fetching"
+    UIManager:setDirty(self, "ui")
+    local gen = self.generation
+    -- Let the fetching state paint before the synchronous request.
+    self:_schedule(0.5, function()
+        if gen ~= self.generation then
+            self:_fetch_now()
+            return
+        end
+        local ok, err = pcall(self._fetch_blocking, self, gen)
+        if not ok then
+            logger.warn("adsbradar: fetch failed:", err)
+            self:_fetch_failed(tostring(err))
+        end
+    end)
+end
+
+function Frame:_fetch_blocking(gen)
+    local profile = self:_current_profile()
+    local url = Adsb.build_url(profile.lat, profile.lon,
+        self.range_km)
+    local body, code, err = https_get(url, nil, 15)
+    if gen ~= self.generation then
+        return -- profile/range changed meanwhile; discard
+    end
+    if not body or code ~= 200 then
+        self:_fetch_failed(err or ("HTTP " .. tostring(code)),
+            code)
+        return
+    end
+    local ok_json, json = pcall(require, "json")
+    if not ok_json or not json or not json.decode then
+        self:_fetch_failed("json module unavailable")
+        return
+    end
+    local ok, decoded = pcall(json.decode, body)
+    if not ok or type(decoded) ~= "table" then
+        self:_fetch_failed("response is not JSON")
+        return
+    end
+    local interval = self:_interval()
+    self.aircraft = Adsb.filter(decoded, function(lat, lon)
+        local dist = Projection.distance_bearing(
+            profile.lat, profile.lon, lat, lon)
+        return dist
+    end, {
+        range_km = self.range_km,
+        show_ground = self.settings:get("show_ground"),
+        interval_s = interval,
+    })
+    -- Attach projection coordinates for drawing.
+    for _, ac in ipairs(self.aircraft) do
+        ac.x_km, ac.y_km = Projection.forward(
+            profile.lat, profile.lon, ac.lat, ac.lon)
+    end
+    self.fetched_at = os.time()
+    self.fetch_state = "ok"
+    self.fetch_error = nil
+    self.failures = 0
+    self.paint_count = self.paint_count + 1
+    if self.screen_id == "radar" then
+        -- Partial refresh normally; full every 30 fetches for
+        -- ghosting removal (SPEC chapter 7).
+        UIManager:setDirty(self,
+            self.paint_count % 30 == 0 and "full" or "ui")
+    end
+    self:_schedule_poll(interval)
+end
+
+function Frame:_fetch_failed(message, code)
+    -- Keep the previous result; show failure and age (SPEC 5.2).
+    self.fetch_state = "failed"
+    self.fetch_error = message
+    self.failures = self.failures + 1
+    local delay = Adsb.backoff_delay(self:_interval(), self.failures)
+    if code == 429 then
+        delay = math.max(delay, 60)
+    end
+    UIManager:setDirty(self, "ui")
+    self:_schedule_poll(delay)
+end
+
+--------------------------------------------------------------------------
+-- Painting
+--------------------------------------------------------------------------
+
+function Frame:paintTo(bb, x, y)
+    local ok, err = pcall(function()
+        local L = self:_layout()
+        self.dimen.w, self.dimen.h = L.w, L.h
+        self.buttons = {}
+        bb:paintRect(0, 0, L.w, L.h, WHITE)
+        if self.screen_id == "selector" then
+            self:_paint_selector(bb, L)
+        elseif self.screen_id == "profiles" then
+            self:_paint_profiles(bb, L)
+        elseif self.screen_id == "settings" then
+            self:_paint_settings(bb, L)
+        elseif self.screen_id == "info" then
+            self:_paint_info(bb, L)
+        else
+            self:_paint_radar(bb, L)
+        end
+        self:_paint_bottom_bar(bb, L)
+    end)
+    if not ok then
+        logger.warn("adsbradar: paint failed:", err)
+        pcall(function()
+            local L = self:_layout()
+            bb:paintRect(0, 0, L.w, L.h, WHITE)
+            draw_text_centered(bb, "ADS-B Radar: 描画エラー",
+                L.w / 2, math.floor(L.h / 2 - 80 * L.scale),
+                math.floor(40 * L.scale), true, BLACK)
+            draw_fit(bb, tostring(err), L.margin,
+                math.floor(L.h / 2), L.w - 2 * L.margin,
+                math.floor(26 * L.scale), false, BLACK)
+            -- The close button must survive paint errors.
+            self.buttons = {}
+            self:_paint_bottom_bar(bb, L)
+        end)
+    end
+end
+
+function Frame:_add_button(rect, action)
+    self.buttons[#self.buttons + 1] = { rect = rect, action = action }
+end
+
+function Frame:_draw_button(bb, L, rect, label, filled, action,
+        font_size)
+    bb:paintRect(rect.x, rect.y, rect.w, rect.h,
+        filled and BLACK or WHITE)
+    if not filled then
+        bb:paintRect(rect.x, rect.y, rect.w, 2, BLACK)
+        bb:paintRect(rect.x, rect.y + rect.h - 2, rect.w, 2, BLACK)
+        bb:paintRect(rect.x, rect.y, 2, rect.h, BLACK)
+        bb:paintRect(rect.x + rect.w - 2, rect.y, 2, rect.h, BLACK)
+    end
+    local size = font_size or math.floor(28 * L.scale)
+    local label_fit = fit_text(label, size, true,
+        rect.w - math.floor(16 * L.scale))
+    local dimen = text_dimen(label_fit, size, true)
+    draw_text(bb, label_fit,
+        rect.x + math.floor((rect.w - dimen.w) / 2),
+        rect.y + math.floor((rect.h - dimen.h) / 2),
+        size, true, filled and WHITE or BLACK)
+    if action then
+        self:_add_button(rect, action)
+    end
+end
+
+function Frame:_paint_bottom_bar(bb, L)
+    local y = L.content_h
+    bb:paintRect(0, y, L.w, 3, BLACK)
+    local tabs = {
+        { id = "radar", label = "レーダー" },
+        { id = "settings", label = "設定" },
+        { id = "close", label = "閉じる" },
+    }
+    local tab_w = math.floor(L.w / #tabs)
+    for i, tab in ipairs(tabs) do
+        local rect = {
+            x = (i - 1) * tab_w, y = y,
+            w = tab_w, h = L.bar_h,
+        }
+        local active = tab.id == self.screen_id
+            or (tab.id == "settings"
+                and (self.screen_id == "profiles"
+                    or self.screen_id == "info"
+                    or self.screen_id == "selector"))
+        self:_draw_button(bb, L, rect, tab.label, active,
+            function() self:_on_tab(tab.id) end,
+            math.floor(30 * L.scale))
+    end
+end
+
+function Frame:_on_tab(id)
+    if id == "close" then
+        self:close()
+        return
+    end
+    self.screen_id = id
+    if id == "radar" then
+        self:_ensure_background()
+    end
+    UIManager:setDirty(self, "full")
+end
+
+function Frame:_header(bb, L, title)
+    local y = math.floor(18 * L.scale)
+    draw_fit(bb, title, L.margin, y, L.w - 2 * L.margin,
+        math.floor(34 * L.scale), true, BLACK)
+    local line_y = L.header_h - math.floor(8 * L.scale)
+    bb:paintRect(L.margin, line_y, L.w - 2 * L.margin, 3, BLACK)
+    return L.header_h + math.floor(16 * L.scale)
+end
+
+function Frame:_paint_notice(bb, L, y)
+    if not self.notice then return y end
+    local size = math.floor(24 * L.scale)
+    draw_fit(bb, self.notice, L.margin, y, L.w - 2 * L.margin,
+        size, false, DARK_GRAY)
+    return y + math.floor(40 * L.scale)
+end
+
+--------------------------------------------------------------------------
+-- Radar screen
+--------------------------------------------------------------------------
+
+function Frame:_fetch_status_text()
+    local state = self.fetch_state
+    if state == "fetching" then
+        return "取得中…"
+    elseif state == "offline" then
+        return "オフライン（Wi-Fi未接続）"
+    elseif state == "battery_stop" then
+        return "電池残量低下のため取得停止中"
+    elseif state == "failed" then
+        return "取得失敗: " .. tostring(self.fetch_error)
+    elseif self.fetched_at then
+        local age = os.time() - self.fetched_at
+        return string.format("取得 %s（%d秒前）",
+            os.date("%H:%M:%S", self.fetched_at), age)
+    end
+    return "未取得"
+end
+
+function Frame:_paint_radar(bb, L)
+    local profile = self:_current_profile()
+    local scale = L.scale
+    -- Header: profile name (tap = selector), coords, status.
+    local name_size = math.floor(36 * scale)
+    local name_text = fit_text(profile.name, name_size, true,
+        L.w - L.panel_w - 2 * L.margin)
+    local name_dimen = draw_text(bb, name_text, L.margin,
+        math.floor(14 * scale), name_size, true, BLACK)
+    self:_add_button({
+        x = L.margin, y = 0,
+        w = name_dimen.w + math.floor(24 * scale),
+        h = L.header_h,
+    }, function()
+        self.screen_id = "selector"
+        UIManager:setDirty(self, "full")
+    end)
+    draw_text(bb, string.format("%.6f, %.6f  %d km  %d機",
+        profile.lat, profile.lon, self.range_km, #self.aircraft),
+        L.margin, math.floor(14 * scale) + name_dimen.h,
+        math.floor(22 * scale), false, DARK_GRAY)
+    local status = self:_fetch_status_text()
+    local status_size = math.floor(24 * scale)
+    local status_dimen = text_dimen(status, status_size, false)
+    draw_text(bb, status, L.w - L.margin - status_dimen.w,
+        math.floor(20 * scale), status_size, false,
+        self.fetch_state == "failed" and BLACK or DARK_GRAY)
+    local capacity, charging = battery_info()
+    if capacity then
+        local batt = string.format("電池 %d%%%s", capacity,
+            charging and "（充電中）" or "")
+        local batt_dimen = text_dimen(batt, status_size, false)
+        draw_text(bb, batt, L.w - L.margin - batt_dimen.w,
+            math.floor(20 * scale) + status_dimen.h + 4,
+            status_size, false, DARK_GRAY)
+    end
+    bb:paintRect(L.margin, L.header_h - math.floor(8 * scale),
+        L.w - 2 * L.margin, 3, BLACK)
+
+    -- Radar disc.
+    local cx, cy, r = L.radar_cx, L.radar_cy, L.radar_r
+    if self.bg_state == "ready" and self.bg then
+        self:_paint_background(bb, L)
+    end
+    -- Range rings at 1/4 steps and bearing ticks every 30 degrees.
+    for i = 1, 4 do
+        draw_circle(bb, cx, cy, math.floor(r * i / 4),
+            i == 4 and 3 or 2, i == 4 and BLACK or GRAY)
+        draw_text(bb, tostring(math.floor(self.range_km * i / 4)),
+            cx + math.floor(6 * scale),
+            cy - math.floor(r * i / 4) - math.floor(26 * scale),
+            math.floor(20 * scale), false, DARK_GRAY)
+    end
+    for deg = 0, 330, 30 do
+        local a = math.rad(deg)
+        local inner = deg % 90 == 0 and r - math.floor(28 * scale)
+            or r - math.floor(16 * scale)
+        draw_line(bb,
+            math.floor(cx + inner * math.sin(a)),
+            math.floor(cy - inner * math.cos(a)),
+            math.floor(cx + r * math.sin(a)),
+            math.floor(cy - r * math.cos(a)),
+            2, DARK_GRAY)
+    end
+    draw_text_centered(bb, "N", cx,
+        cy - r - math.floor(40 * scale),
+        math.floor(30 * scale), true, BLACK)
+    -- Center mark.
+    bb:paintRect(cx - 3, cy - 3, 7, 7, BLACK)
+
+    if self.bg_state == "missing" then
+        draw_text_centered(bb,
+            "地図未取得。設定から更新できます",
+            cx, cy + math.floor(30 * scale),
+            math.floor(26 * scale), false, DARK_GRAY)
+    elseif self.bg_state == "generating" then
+        draw_text_centered(bb, "背景地図を生成中…",
+            cx, cy + math.floor(30 * scale),
+            math.floor(26 * scale), false, DARK_GRAY)
+    end
+
+    self:_paint_aircraft(bb, L)
+    self:_paint_radar_panel(bb, L)
+    if self.notice then
+        draw_fit(bb, self.notice, L.margin,
+            L.content_h - math.floor(40 * scale),
+            L.w - L.panel_w - 2 * L.margin,
+            math.floor(22 * scale), false, DARK_GRAY)
+    end
+end
+
+function Frame:_paint_background(bb, L)
+    local size = self.bg.size
+    local ox = L.radar_cx - math.floor(size / 2)
+    local oy = L.radar_cy - math.floor(size / 2)
+    -- Fast path: blit the in-session offscreen buffer when the
+    -- API exists (probed with pcall; FFI member access throws
+    -- when absent, as paintLine proved).
+    if not self.bg.bb then
+        local ok, off = pcall(Blitbuffer.new, size, size,
+            Blitbuffer.TYPE_BB8)
+        if ok and off then
+            off:paintRect(0, 0, size, size, WHITE)
+            for _, s in ipairs(self.bg.spans) do
+                off:paintRect(s.x, s.y, s.w, 1, gray4_color(s.g))
+            end
+            self.bg.bb = off
+        end
+    end
+    if self.bg.bb then
+        local ok, blit = pcall(function()
+            return bb.blitFrom
+        end)
+        if ok and type(blit) == "function" then
+            local ok2 = pcall(blit, bb, self.bg.bb, ox, oy,
+                0, 0, size, size)
+            if ok2 then return end
+        end
+    end
+    for _, s in ipairs(self.bg.spans) do
+        bb:paintRect(ox + s.x, oy + s.y, s.w, 1, gray4_color(s.g))
+    end
+end
+
+function Frame:_paint_aircraft(bb, L)
+    local cx, cy, r = L.radar_cx, L.radar_cy, L.radar_r
+    local items = {}
+    for _, ac in ipairs(self.aircraft) do
+        local x = cx + ac.x_km / self.range_km * r
+        local y = cy - ac.y_km / self.range_km * r
+        items[#items + 1] = {
+            ac = ac, x = math.floor(x), y = math.floor(y),
+        }
+    end
+    self.radar_items = items
+    local label_size = math.floor(22 * L.scale)
+    local chosen, rects = Adsb.select_labels(items,
+        self.settings:get("max_labels") or 20,
+        self.selected_hex, self.settings:get("units"),
+        function(text)
+            local d = text_dimen(text, label_size, false)
+            return d.w, d.h
+        end)
+    for i, item in ipairs(items) do
+        self:_paint_aircraft_symbol(bb, L, item)
+        if chosen[i] then
+            local rect = rects[i]
+            bb:paintRect(rect.x, rect.y, rect.w, rect.h, WHITE)
+            bb:paintRect(rect.x, rect.y, rect.w, 1, GRAY)
+            bb:paintRect(rect.x, rect.y + rect.h - 1, rect.w, 1, GRAY)
+            draw_text(bb, rect.text, rect.x + 4, rect.y + 2,
+                label_size, false,
+                item.ac.freshness == "stale" and GRAY or BLACK)
+        end
+    end
+end
+
+function Frame:_paint_aircraft_symbol(bb, L, item)
+    local ac = item.ac
+    local x, y = item.x, item.y
+    local size = math.floor(16 * L.scale)
+    local color = ac.freshness == "stale" and GRAY or BLACK
+    local selected = ac.hex == self.selected_hex
+    if ac.ground then
+        -- Ground: hollow square (filled when selected).
+        if selected then
+            bb:paintRect(x - size, y - size, size * 2, size * 2, BLACK)
+            bb:paintRect(x - size + 4, y - size + 4,
+                size * 2 - 8, size * 2 - 8, WHITE)
+        end
+        bb:paintRect(x - size, y - size, size * 2, 3, color)
+        bb:paintRect(x - size, y + size - 3, size * 2, 3, color)
+        bb:paintRect(x - size, y - size, 3, size * 2, color)
+        bb:paintRect(x + size - 3, y - size, 3, size * 2, color)
+        return
+    end
+    -- Triangle pointing along track (0 = north).
+    local heading = math.rad(ac.track_deg or 0)
+    local function pt(angle, dist)
+        return math.floor(x + dist * math.sin(angle) + 0.5),
+            math.floor(y - dist * math.cos(angle) + 0.5)
+    end
+    local x1, y1 = pt(heading, size * 1.4)
+    local x2, y2 = pt(heading + math.rad(140), size)
+    local x3, y3 = pt(heading - math.rad(140), size)
+    local brush = selected and 5 or 3
+    draw_line(bb, x1, y1, x2, y2, brush, color)
+    draw_line(bb, x2, y2, x3, y3, brush, color)
+    draw_line(bb, x3, y3, x1, y1, brush, color)
+    if selected then
+        draw_circle(bb, x, y, size * 2, 3, BLACK)
+    end
+end
+
+function Frame:_paint_radar_panel(bb, L)
+    local scale = L.scale
+    local x = L.w - L.panel_w + math.floor(16 * scale)
+    local w = L.panel_w - math.floor(32 * scale)
+    local y = L.header_h + math.floor(20 * scale)
+    draw_text(bb, "レンジ", x, y, math.floor(24 * scale),
+        true, DARK_GRAY)
+    y = y + math.floor(44 * scale)
+    local btn_w = math.floor((w - math.floor(16 * scale)) / 2)
+    local btn_h = math.floor(64 * scale)
+    for i, range_km in ipairs(RANGES) do
+        local col = (i - 1) % 2
+        local row = math.floor((i - 1) / 2)
+        local rect = {
+            x = x + col * (btn_w + math.floor(16 * scale)),
+            y = y + row * (btn_h + math.floor(14 * scale)),
+            w = btn_w, h = btn_h,
+        }
+        self:_draw_button(bb, L, rect, range_km .. " km",
+            range_km == self.range_km,
+            function() self:_set_range(range_km) end)
+    end
+    y = y + 3 * (btn_h + math.floor(14 * scale))
+        + math.floor(10 * scale)
+    local fetch_rect = { x = x, y = y, w = w, h = btn_h }
+    self:_draw_button(bb, L, fetch_rect, "今すぐ取得", false,
+        function() self:_fetch_now() end)
+    y = y + btn_h + math.floor(28 * scale)
+    -- Selected aircraft summary (Phase 1: no detail screen).
+    draw_text(bb, "選択中", x, y, math.floor(24 * scale),
+        true, DARK_GRAY)
+    y = y + math.floor(42 * scale)
+    local selected = nil
+    for _, ac in ipairs(self.aircraft) do
+        if ac.hex == self.selected_hex then
+            selected = ac
+            break
+        end
+    end
+    local line_size = math.floor(24 * scale)
+    if selected then
+        local profile = self:_current_profile()
+        local _, bearing = Projection.distance_bearing(
+            profile.lat, profile.lon, selected.lat, selected.lon)
+        local lines = {
+            Adsb.label_text(selected, self.settings:get("units")),
+            string.format("距離 %.1f km  方位 %d°",
+                selected.dist_km or 0, math.floor(bearing + 0.5)),
+            selected.track_deg and string.format("針路 %d°",
+                math.floor(selected.track_deg + 0.5)) or "針路 不明",
+            selected.baro_rate_fpm and string.format("昇降率 %d ft/min",
+                math.floor(selected.baro_rate_fpm)) or "",
+            string.format("ICAO %s%s", selected.hex,
+                selected.type_code
+                    and ("  " .. selected.type_code) or ""),
+        }
+        for _, line in ipairs(lines) do
+            if line ~= "" then
+                draw_fit(bb, line, x, y, w, line_size, false, BLACK)
+                y = y + math.floor(38 * scale)
+            end
+        end
+    else
+        draw_text(bb, "機体をタップで選択", x, y, line_size,
+            false, DARK_GRAY)
+        y = y + math.floor(38 * scale)
+    end
+    -- Attribution, always visible (SPEC 4.1 / 5.1).
+    local attr_size = math.floor(19 * scale)
+    local attr_y = L.content_h - math.floor(76 * scale)
+    draw_fit(bb, "地図: 国土地理院 最適化ベクトルタイル（加工）",
+        x, attr_y, w, attr_size, false, DARK_GRAY)
+    draw_fit(bb, "航空機: adsb.fi Open Data",
+        x, attr_y + math.floor(30 * scale), w, attr_size,
+        false, DARK_GRAY)
+end
+
+function Frame:_set_range(range_km)
+    if range_km == self.range_km then return end
+    self.range_km = range_km
+    self.generation = self.generation + 1
+    if self.settings:get("write_back_range") then
+        local profile = self:_current_profile()
+        if profile.kind == "builtin" then
+            self.profile_state.range_overrides[profile.id] = range_km
+        else
+            for _, p in ipairs(self.profile_state.user_profiles) do
+                if p.id == profile.id then
+                    p.default_range_km = range_km
+                end
+            end
+        end
+        self:_save_profiles()
+    end
+    self:_ensure_background()
+    UIManager:setDirty(self, "full")
+    self:_schedule(0.3, function() self:_fetch_now() end)
+end
+
+--------------------------------------------------------------------------
+-- Selector / profiles screens
+--------------------------------------------------------------------------
+
+function Frame:_paint_selector(bb, L)
+    local y = self:_header(bb, L, "空域を選ぶ")
+    y = self:_paint_notice(bb, L, y)
+    local row_h = math.floor(92 * L.scale)
+    local profiles = Profiles.all(self.profile_state)
+    local per_page = math.max(1,
+        math.floor((L.content_h - y) / row_h))
+    self.selector_page = self.selector_page or 1
+    local pages = math.max(1, math.ceil(#profiles / per_page))
+    if self.selector_page > pages then
+        self.selector_page = pages
+    end
+    local first = (self.selector_page - 1) * per_page + 1
+    for i = first, math.min(#profiles, first + per_page - 1) do
+        local p = profiles[i]
+        local rect = {
+            x = L.margin, y = y,
+            w = L.w - 2 * L.margin, h = row_h - math.floor(10 * L.scale),
+        }
+        local current = p.id == self.profile_state.current_id
+        local have, total = self:_profile_map_state(
+            p, p.default_range_km)
+        local label = string.format("%s%s  %.4f, %.4f  %dkm  地図 %d/%d",
+            current and "● " or "", p.name, p.lat, p.lon,
+            p.default_range_km, have, total)
+        self:_draw_button(bb, L, rect, label, current,
+            function() self:_select_profile(p.id, true) end,
+            math.floor(26 * L.scale))
+        y = y + row_h
+    end
+    if pages > 1 then
+        self:_paint_pager(bb, L, self.selector_page, pages,
+            function(page)
+                self.selector_page = page
+                UIManager:setDirty(self, "full")
+            end)
+    end
+end
+
+function Frame:_paint_pager(bb, L, page, pages, on_page)
+    local btn_h = math.floor(64 * L.scale)
+    local y = L.content_h - btn_h - math.floor(16 * L.scale)
+    local btn_w = math.floor(220 * L.scale)
+    if page > 1 then
+        self:_draw_button(bb, L,
+            { x = L.margin, y = y, w = btn_w, h = btn_h },
+            "前へ", false, function() on_page(page - 1) end)
+    end
+    draw_text_centered(bb, page .. " / " .. pages, L.w / 2,
+        y + math.floor(14 * L.scale), math.floor(26 * L.scale),
+        false, DARK_GRAY)
+    if page < pages then
+        self:_draw_button(bb, L,
+            { x = L.w - L.margin - btn_w, y = y, w = btn_w, h = btn_h },
+            "次へ", false, function() on_page(page + 1) end)
+    end
+end
+
+function Frame:_paint_profiles(bb, L)
+    local y = self:_header(bb, L, "空域プロファイル")
+    y = self:_paint_notice(bb, L, y)
+    local scale = L.scale
+    local add_rect = {
+        x = L.margin, y = y,
+        w = L.w - 2 * L.margin, h = math.floor(68 * scale),
+    }
+    self:_draw_button(bb, L, add_rect, "＋ 任意座標で新規作成",
+        false, function() self:_edit_profile_dialog(nil) end)
+    y = y + math.floor(88 * scale)
+    local row_h = math.floor(104 * scale)
+    local profiles = Profiles.all(self.profile_state)
+    local per_page = math.max(1,
+        math.floor((L.content_h - y - math.floor(90 * scale)) / row_h))
+    self.profiles_page = self.profiles_page or 1
+    local pages = math.max(1, math.ceil(#profiles / per_page))
+    if self.profiles_page > pages then
+        self.profiles_page = pages
+    end
+    local first = (self.profiles_page - 1) * per_page + 1
+    local action_w = math.floor(150 * scale)
+    for i = first, math.min(#profiles, first + per_page - 1) do
+        local p = profiles[i]
+        local is_default = p.id == self.profile_state.default_id
+        local label = string.format("%s%s（%.4f, %.4f）%dkm%s",
+            p.name, p.kind == "builtin" and "［組み込み］" or "",
+            p.lat, p.lon, p.default_range_km,
+            is_default and "  ★起動時" or "")
+        draw_fit(bb, label, L.margin, y,
+            L.w - 2 * L.margin, math.floor(26 * scale), true, BLACK)
+        local btn_y = y + math.floor(42 * scale)
+        local btn_h = math.floor(54 * scale)
+        local actions = {
+            { label = "選択", fn = function()
+                self:_select_profile(p.id, true) end },
+            { label = "複製", fn = function()
+                self:_duplicate_profile(p) end },
+            { label = "起動時", fn = function()
+                self.profile_state.default_id = p.id
+                self:_save_profiles()
+                UIManager:setDirty(self, "full")
+            end },
+        }
+        if p.kind == "user" then
+            actions[#actions + 1] = { label = "編集", fn = function()
+                self:_edit_profile_dialog(p) end }
+            actions[#actions + 1] = { label = "削除", fn = function()
+                self:_confirm_delete_profile(p) end }
+        end
+        for j, action in ipairs(actions) do
+            self:_draw_button(bb, L, {
+                x = L.margin + (j - 1)
+                    * (action_w + math.floor(14 * scale)),
+                y = btn_y, w = action_w, h = btn_h,
+            }, action.label, false, action.fn,
+                math.floor(24 * scale))
+        end
+        y = y + row_h
+    end
+    if pages > 1 then
+        self:_paint_pager(bb, L, self.profiles_page, pages,
+            function(page)
+                self.profiles_page = page
+                UIManager:setDirty(self, "full")
+            end)
+    end
+end
+
+function Frame:_duplicate_profile(p)
+    if #Profiles.all(self.profile_state) >= Profiles.MAX_PROFILES then
+        UIManager:show(InfoMessage:new{
+            text = "プロファイル数の上限（32件）に達している。",
+        })
+        return
+    end
+    local ids = {}
+    for _, q in ipairs(Profiles.all(self.profile_state)) do
+        ids[q.id] = true
+    end
+    local copy = {
+        id = Profiles.new_user_id(ids, os.time()),
+        name = p.name .. "（複製）",
+        lat = p.lat, lon = p.lon,
+        default_range_km = p.default_range_km,
+        kind = "user",
+    }
+    self.profile_state.user_profiles[
+        #self.profile_state.user_profiles + 1] = copy
+    self:_save_profiles()
+    self.notice = "複製した: " .. copy.name
+    UIManager:setDirty(self, "full")
+end
+
+function Frame:_confirm_delete_profile(p)
+    local dialog
+    dialog = ConfirmBox:new{
+        text = "プロファイル「" .. p.name .. "」を削除する。"
+            .. "背景キャッシュも削除される（共有タイルは残る）。",
+        ok_text = "削除する",
+        cancel_text = "やめる",
+        ok_callback = function()
+            UIManager:close(dialog)
+            local kept = {}
+            for _, q in ipairs(self.profile_state.user_profiles) do
+                if q.id ~= p.id then kept[#kept + 1] = q end
+            end
+            self.profile_state.user_profiles = kept
+            if self.profile_state.current_id == p.id then
+                self.profile_state.current_id =
+                    Profiles.BUILTINS[1].id
+            end
+            if self.profile_state.default_id == p.id then
+                self.profile_state.default_id =
+                    Profiles.BUILTINS[1].id
+            end
+            self:_save_profiles()
+            self:_invalidate_backgrounds()
+            self.notice = "削除した: " .. p.name
+            UIManager:setDirty(self, "full")
+        end,
+        cancel_callback = function() UIManager:close(dialog) end,
+    }
+    UIManager:show(dialog)
+end
+
+-- Sequential editor: name -> latitude -> longitude -> range.
+-- existing=nil creates a new user profile.
+function Frame:_edit_profile_dialog(existing)
+    if not existing
+            and #Profiles.all(self.profile_state)
+                >= Profiles.MAX_PROFILES then
+        UIManager:show(InfoMessage:new{
+            text = "プロファイル数の上限（32件）に達している。",
+        })
+        return
+    end
+    local draft = {
+        name = existing and existing.name or "",
+        lat = existing and tostring(existing.lat) or "",
+        lon = existing and tostring(existing.lon) or "",
+        range_km = existing
+            and tostring(existing.default_range_km) or "50",
+    }
+    local steps = {
+        { key = "name", title = "名称", hint = "例: 自宅周辺" },
+        { key = "lat", title = "緯度（10進度）",
+          hint = "例: 34.144528" },
+        { key = "lon", title = "経度（10進度）",
+          hint = "例: 135.406139" },
+        { key = "range_km", title = "既定レンジ（km）",
+          hint = "10 / 30 / 50 / 100 / 200" },
+    }
+    local function step(i)
+        if i > #steps then
+            self:_save_edited_profile(existing, draft)
+            return
+        end
+        local s = steps[i]
+        local dialog
+        dialog = InputDialog:new{
+            title = s.title,
+            input = draft[s.key],
+            input_hint = s.hint,
+            buttons = { {
+                { text = "キャンセル",
+                  callback = function()
+                      UIManager:close(dialog)
+                  end },
+                { text = i < #steps and "次へ" or "保存",
+                  callback = function()
+                      draft[s.key] = dialog:getInputText()
+                      UIManager:close(dialog)
+                      step(i + 1)
+                  end },
+            } },
+        }
+        UIManager:show(dialog)
+        dialog:onShowKeyboard()
+    end
+    step(1)
+end
+
+function Frame:_save_edited_profile(existing, draft)
+    local valid, reason = Profiles.validate(
+        draft.name, draft.lat, draft.lon, draft.range_km)
+    if not valid then
+        UIManager:show(InfoMessage:new{
+            text = "保存できない: " .. reason,
+        })
+        return
+    end
+    if existing then
+        for _, p in ipairs(self.profile_state.user_profiles) do
+            if p.id == existing.id then
+                p.name = valid.name
+                p.lat = valid.lat
+                p.lon = valid.lon
+                p.default_range_km = valid.default_range_km
+            end
+        end
+        self.notice = "更新した: " .. valid.name
+        -- Center may have moved: backgrounds are keyed by center,
+        -- so old ones simply stop matching; drop them anyway.
+        self:_invalidate_backgrounds()
+        if self.profile_state.current_id == existing.id then
+            self.range_km = valid.default_range_km
+            self.generation = self.generation + 1
+        end
+    else
+        local ids = {}
+        for _, q in ipairs(Profiles.all(self.profile_state)) do
+            ids[q.id] = true
+        end
+        valid.id = Profiles.new_user_id(ids, os.time())
+        valid.kind = "user"
+        self.profile_state.user_profiles[
+            #self.profile_state.user_profiles + 1] = valid
+        self.notice = "作成した: " .. valid.name
+    end
+    self:_save_profiles()
+    UIManager:setDirty(self, "full")
+end
+
+--------------------------------------------------------------------------
+-- Settings / info screens
+--------------------------------------------------------------------------
+
+local function cycle_value(current, choices)
+    for i, v in ipairs(choices) do
+        if v == current then
+            return choices[i % #choices + 1]
+        end
+    end
+    return choices[1]
+end
+
+local LAYER_LABEL = { auto = "自動", on = "ON", off = "OFF" }
+local POWER_LABEL = {
+    mains = "常時給電", battery = "電池",
+    auto = "自動（充電で切替）",
+}
+
+function Frame:_settings_rows()
+    local st = self.settings
+    local rows = {}
+    local function section(text)
+        rows[#rows + 1] = { section = text }
+    end
+    local function row(label, value, action)
+        rows[#rows + 1] = {
+            label = label, value = value, action = action,
+        }
+    end
+    section("空域")
+    row("　プロファイル一覧・追加・編集", "開く", function()
+        self.screen_id = "profiles"
+        UIManager:setDirty(self, "full")
+    end)
+    row("　レンジ変更を既定値へ書き戻す",
+        st:get("write_back_range") and "ON" or "OFF", function()
+            st:set("write_back_range",
+                not st:get("write_back_range"))
+            UIManager:setDirty(self, "full")
+        end)
+    section("表示")
+    row("　ラベル最大数", tostring(st:get("max_labels")),
+        function()
+            st:set("max_labels", cycle_value(
+                st:get("max_labels"), { 0, 10, 20, 30 }))
+            UIManager:setDirty(self, "full")
+        end)
+    row("　地上機を表示",
+        st:get("show_ground") and "ON" or "OFF", function()
+            st:set("show_ground", not st:get("show_ground"))
+            self:_fetch_now()
+            UIManager:setDirty(self, "full")
+        end)
+    row("　単位",
+        st:get("units") == "metric" and "m・km/h" or "ft・kt",
+        function()
+            st:set("units", cycle_value(
+                st:get("units"), { "ftkt", "metric" }))
+            UIManager:setDirty(self, "full")
+        end)
+    local layer_rows = {
+        { "layer_water", "　　海岸線・水域" },
+        { "layer_admin", "　　行政界" },
+        { "layer_road", "　　道路" },
+        { "layer_rail", "　　鉄道" },
+        { "layer_river", "　　河川" },
+    }
+    for _, lr in ipairs(layer_rows) do
+        local key = lr[1]
+        row(lr[2], LAYER_LABEL[st:get(key)] or "自動", function()
+            st:set(key, cycle_value(
+                st:get(key), { "auto", "on", "off" }))
+            self:_free_bg()
+            self.bg_state = "none"
+            UIManager:setDirty(self, "full")
+        end)
+    end
+    section("取得・電源")
+    row("　取得間隔（常時給電）",
+        st:get("interval_mains") .. "秒", function()
+            st:set("interval_mains", cycle_value(
+                st:get("interval_mains"), Adsb.INTERVALS))
+            UIManager:setDirty(self, "full")
+        end)
+    row("　取得間隔（電池）",
+        st:get("interval_battery") .. "秒", function()
+            st:set("interval_battery", cycle_value(
+                st:get("interval_battery"), Adsb.INTERVALS))
+            UIManager:setDirty(self, "full")
+        end)
+    row("　電源モード", POWER_LABEL[st:get("power_mode")],
+        function()
+            st:set("power_mode", cycle_value(
+                st:get("power_mode"),
+                { "auto", "mains", "battery" }))
+            self:_sync_keep_awake()
+            UIManager:setDirty(self, "full")
+        end)
+    section("地図")
+    if self.map_update then
+        local mu = self.map_update
+        row(string.format("　更新中 %d／%d枚（失敗%d、%.1fMB）",
+            mu.index, #mu.tiles, mu.failures,
+            mu.downloaded_bytes / 1048576), "中止", function()
+                mu.cancelled = true
+                UIManager:setDirty(self, "full")
+            end)
+    else
+        row("　現在の空域の地図を更新", "実行", function()
+            self:_confirm_map_update("current")
+        end)
+        row("　全空域の地図を更新", "実行", function()
+            self:_confirm_map_update("all")
+        end)
+    end
+    if not self._size_cache
+            or os.time() - self._size_cache.at > 10 then
+        self._size_cache = {
+            at = os.time(),
+            tiles_kb = dir_size_kb(self:_tiles_dir()),
+            bg_kb = dir_size_kb(self:_backgrounds_dir()),
+        }
+    end
+    local tiles_kb = self._size_cache.tiles_kb
+    local bg_kb = self._size_cache.bg_kb
+    row("　キャッシュ容量",
+        string.format("タイル %s／背景 %s",
+            tiles_kb and (tiles_kb .. "KB") or "不明",
+            bg_kb and (bg_kb .. "KB") or "不明"), nil)
+    row("　背景キャッシュを削除", "実行", function()
+        self:_invalidate_backgrounds()
+        self.notice = "背景キャッシュを削除した。"
+        UIManager:setDirty(self, "full")
+    end)
+    row("　共有タイルキャッシュを削除", "実行", function()
+        local dialog
+        dialog = ConfirmBox:new{
+            text = "共有タイルキャッシュを全て削除する。"
+                .. "背景も再生成が必要になる。",
+            ok_text = "削除する",
+            cancel_text = "やめる",
+            ok_callback = function()
+                UIManager:close(dialog)
+                local dir = self:_tiles_dir()
+                os.execute("rm -f '" .. dir:gsub("'", "'\\''")
+                    .. "'/*.adst")
+                self:_invalidate_backgrounds()
+                self.notice = "タイルキャッシュを削除した。"
+                UIManager:setDirty(self, "full")
+            end,
+            cancel_callback = function()
+                UIManager:close(dialog)
+            end,
+        }
+        UIManager:show(dialog)
+    end)
+    row("　キャッシュ破損検証", "実行", function()
+        self:_verify_tile_cache()
+    end)
+    section("情報")
+    row("　バージョン・出典・利用条件", "開く", function()
+        self.screen_id = "info"
+        UIManager:setDirty(self, "full")
+    end)
+    return rows
+end
+
+function Frame:_paint_settings(bb, L)
+    local y = self:_header(bb, L, "設定")
+    y = self:_paint_notice(bb, L, y)
+    local scale = L.scale
+    local row_h = math.floor(66 * scale)
+    local rows = self:_settings_rows()
+    local per_page = math.max(1, math.floor(
+        (L.content_h - y - math.floor(90 * scale)) / row_h))
+    self.settings_page = self.settings_page or 1
+    local pages = math.max(1, math.ceil(#rows / per_page))
+    if self.settings_page > pages then
+        self.settings_page = pages
+    end
+    local first = (self.settings_page - 1) * per_page + 1
+    for i = first, math.min(#rows, first + per_page - 1) do
+        local row = rows[i]
+        if row.section then
+            draw_text(bb, row.section, L.margin,
+                y + math.floor(16 * scale),
+                math.floor(26 * scale), true, DARK_GRAY)
+            bb:paintRect(L.margin, y + row_h - 4,
+                L.w - 2 * L.margin, 2, LIGHT_GRAY)
+        else
+            local rect = {
+                x = L.margin, y = y,
+                w = L.w - 2 * L.margin, h = row_h - 6,
+            }
+            if row.action then
+                bb:paintRect(rect.x, rect.y, rect.w, 2, LIGHT_GRAY)
+                bb:paintRect(rect.x, rect.y + rect.h - 2,
+                    rect.w, 2, LIGHT_GRAY)
+                bb:paintRect(rect.x, rect.y, 2, rect.h, LIGHT_GRAY)
+                bb:paintRect(rect.x + rect.w - 2, rect.y,
+                    2, rect.h, LIGHT_GRAY)
+                self:_add_button(rect, row.action)
+            end
+            draw_fit(bb, row.label, L.margin + math.floor(16 * scale),
+                y + math.floor(14 * scale),
+                math.floor((L.w - 2 * L.margin) * 0.68),
+                math.floor(27 * scale), false, BLACK)
+            local value = row.value or ""
+            local vd = text_dimen(value, math.floor(27 * scale), true)
+            draw_text(bb, value,
+                L.w - L.margin - math.floor(16 * scale) - vd.w,
+                y + math.floor(14 * scale),
+                math.floor(27 * scale), true, BLACK)
+        end
+        y = y + row_h
+    end
+    if pages > 1 then
+        self:_paint_pager(bb, L, self.settings_page, pages,
+            function(page)
+                self.settings_page = page
+                UIManager:setDirty(self, "full")
+            end)
+    end
+end
+
+function Frame:_paint_info(bb, L)
+    local y = self:_header(bb, L, "情報")
+    local scale = L.scale
+    local lines = {
+        "ADS-B Radar v" .. VERSION
+            .. "（adsbradar.koplugin、Phase 1）",
+        "ライセンス: MIT License",
+        "Copyright (c) 2026 Tatsuki Yonezawa",
+        "",
+        "地図: 国土地理院 最適化ベクトルタイルを加工して表示",
+        "航空機: adsb.fi Open Data（個人・非商用利用のみ）",
+        "　出典表示と取得間隔の制限を守ること。",
+        "　商用利用や施設での公開展示には使わないこと。",
+        "",
+        "表示は遅延・欠測を含む。航空管制・航法・安全判断には",
+        "使わないこと。",
+        "",
+        "データ配置: koreader/settings/adsbradar/",
+        "　profiles.json / settings.lua / tiles/ / backgrounds/",
+        "地図は設定画面から更新するまで表示されない。",
+        "",
+        string.format("画面: %d x %d", L.w, L.h),
+        "データ取得状態: " .. self:_fetch_status_text(),
+    }
+    local size = math.floor(27 * scale)
+    for _, line in ipairs(lines) do
+        if line ~= "" then
+            draw_fit(bb, line, L.margin, y, L.w - 2 * L.margin,
+                size, false, BLACK)
+        end
+        y = y + math.floor(44 * scale)
+    end
+    local back_rect = {
+        x = L.margin, y = L.content_h - math.floor(96 * scale),
+        w = math.floor(260 * scale), h = math.floor(68 * scale),
+    }
+    self:_draw_button(bb, L, back_rect, "設定へ戻る", false,
+        function()
+            self.screen_id = "settings"
+            UIManager:setDirty(self, "full")
+        end)
+end
+
+--------------------------------------------------------------------------
+-- Touch / close
+--------------------------------------------------------------------------
+
+function Frame:onTap(ges)
+    local x, y = ges.pos.x, ges.pos.y
+    for _, button in ipairs(self.buttons) do
+        if in_rect(x, y, button.rect) then
+            button.action()
+            return true
+        end
+    end
+    if self.screen_id == "radar" and self.radar_items then
+        -- Select nearest aircraft within a generous radius.
+        local L = self:_layout()
+        local best, best_dist = nil, math.floor(70 * L.scale)
+        for _, item in ipairs(self.radar_items) do
+            local d = math.sqrt((item.x - x) ^ 2 + (item.y - y) ^ 2)
+            if d < best_dist then
+                best, best_dist = item, d
+            end
+        end
+        if best then
+            self.selected_hex = best.ac.hex
+            UIManager:setDirty(self, "ui")
+            return true
+        end
+    end
+    return true
+end
+
+function Frame:close()
+    if self.closed then return end
+    self.closed = true
+    if self.map_update then
+        self.map_update.cancelled = true
+    end
+    self:_cancel_timers()
+    self:_stop_keep_awake()
+    self:_free_bg()
+    UIManager:close(self)
+    if self.on_close then
+        self.on_close()
+    end
+end
+
+function Frame:onCloseWidget()
+    -- Teardown when KOReader closes us without close().
+    self.closed = true
+    if self.map_update then
+        self.map_update.cancelled = true
+    end
+    self:_cancel_timers()
+    self:_stop_keep_awake()
+    self:_free_bg()
+end
+
+--------------------------------------------------------------------------
+-- Plugin
+--------------------------------------------------------------------------
+
+local AdsBRadar = WidgetContainer:extend{
+    name = "adsbradar",
+    is_doc_only = false,
+}
+
+function AdsBRadar:init()
+    if self.ui and self.ui.menu then
+        self.ui.menu:registerToMainMenu(self)
+    end
+end
+
+function AdsBRadar:open_frame()
+    if self.frame and not self.frame.closed then
+        return
+    end
+    self._orig_rotation = Screen:getRotationMode()
+    local mode = Screen.DEVICE_ROTATED_CLOCKWISE
+    if Screen:getRotationMode() ~= mode then
+        Screen:setRotationMode(mode)
+    end
+    local frame = Frame:new{
+        plugin = self,
+        on_close = function()
+            if self._orig_rotation ~= nil
+                    and Screen:getRotationMode()
+                        ~= self._orig_rotation then
+                Screen:setRotationMode(self._orig_rotation)
+            end
+            self._orig_rotation = nil
+            self.frame = nil
+            UIManager:setDirty("all", "full")
+        end,
+    }
+    -- Open on the default profile (SPEC 3.1).
+    if frame.profile_state.default_id
+            ~= frame.profile_state.current_id then
+        frame:_select_profile(frame.profile_state.default_id, true)
+    end
+    self.frame = frame
+    UIManager:show(frame, "full")
+end
+
+function AdsBRadar:addToMainMenu(menu_items)
+    menu_items.adsbradar = {
+        text = _("ADS-B Radar"),
+        sorting_hint = "more_tools",
+        callback = function() self:open_frame() end,
+    }
+end
+
+return AdsBRadar
