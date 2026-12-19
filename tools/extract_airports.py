@@ -13,7 +13,7 @@ medium_airport／small_airport とし、閉鎖空港（type = closed）、
 属するものを全て含め、閉鎖フラグと両端座標の有無を保持する
 （表示側で閉鎖滑走路と両端座標の無い滑走路を除外する）。
 
-出典：OurAirports（https://ourairports.com/data/、パブリックドメイン）。
+出典：OurAirports（https://ourairports.com/data/、PD）。
 """
 
 import argparse

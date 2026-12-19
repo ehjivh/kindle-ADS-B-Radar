@@ -45,7 +45,7 @@ local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
 
 local Screen = Device.screen
-local VERSION = "0.3.0"
+local VERSION = "0.3.1"
 
 local BLACK = Blitbuffer.COLOR_BLACK
 local WHITE = Blitbuffer.COLOR_WHITE
@@ -270,6 +270,82 @@ end
 local function draw_fit(bb, text, x, y, max_w, size, bold, color)
     return draw_text(bb, fit_text(text, size, bold, max_w),
         x, y, size, bold, color)
+end
+
+-- 文字列をmax_w幅で最大max_lines行へ折り返す。まず「 / 」の
+-- 区切りで分け、それでも収まらなければUTF-8文字単位で分ける。
+-- 最終行にも収まらない分は省略記号で切り詰める。
+local function wrap_text(text, size, bold, max_w, max_lines)
+    if text_dimen(text, size, bold).w <= max_w then
+        return { text }
+    end
+    local parts = {}
+    local rest = text
+    while true do
+        local s, e = rest:find(" / ", 1, true)
+        if not s then
+            parts[#parts + 1] = rest
+            break
+        end
+        parts[#parts + 1] = rest:sub(1, s - 1)
+        rest = rest:sub(e + 1)
+    end
+    local lines = {}
+    local cur = ""
+    for _, part in ipairs(parts) do
+        local candidate = cur == "" and part
+            or (cur .. " / " .. part)
+        if text_dimen(candidate, size, bold).w <= max_w then
+            cur = candidate
+        else
+            if cur ~= "" then
+                lines[#lines + 1] = cur
+            end
+            cur = part
+        end
+    end
+    if cur ~= "" then
+        lines[#lines + 1] = cur
+    end
+    -- 1行がまだ幅を超える場合は文字単位で割る。
+    local split = {}
+    for _, line in ipairs(lines) do
+        while text_dimen(line, size, bold).w > max_w do
+            local cut = #line
+            while cut > 1 and text_dimen(line:sub(1, cut),
+                    size, bold).w > max_w do
+                cut = cut - 1
+                while cut > 1 do
+                    local b = line:byte(cut + 1)
+                    if b and b >= 0x80 and b < 0xC0 then
+                        cut = cut - 1
+                    else
+                        break
+                    end
+                end
+            end
+            split[#split + 1] = line:sub(1, cut)
+            line = line:sub(cut + 1):gsub("^%s+", "")
+            if line == "" then break end
+        end
+        if line ~= "" then
+            split[#split + 1] = line
+        end
+    end
+    if #split > max_lines then
+        local kept = {}
+        for i = 1, max_lines - 1 do
+            kept[i] = split[i]
+        end
+        local tail = {}
+        for i = max_lines, #split do
+            tail[#tail + 1] = split[i]
+        end
+        kept[max_lines] = fit_text(table.concat(tail, " "),
+            size, bold, max_w)
+        return kept
+    end
+    return split
 end
 
 -- 白い縁取り付きで文字を描く。背景地図の上に不透明な白地を
@@ -678,39 +754,75 @@ function Frame:_airports_path()
     return data_dir() .. "/airports_jp.json"
 end
 
--- 空港データを読み込む。未配置・破損ではオーバーレイを黙って
--- 無効にし、状態を設定画面と情報画面で示す。ファイルは
--- 上書きも削除もしない。
-function Frame:_load_airports()
-    local text = read_file(self:_airports_path())
-    if not text then
-        self.airports = nil
-        self.airports_state = "missing"
-        return
-    end
-    local decoded = Profiles.json_decode(text)
-    local data, err = Airports.parse(decoded)
-    if not data then
-        logger.warn("adsbradar: airports_jp.json corrupt:", err)
-        self.airports = nil
-        self.airports_state = "corrupt"
-        return
-    end
-    self.airports = data
-    self.airports_state = "ready"
+-- 空港JSONの探索先。正規の配置先を最優先とし、置き場所を
+-- 間違えた場合にも拾えるよう、プラグインフォルダ内、
+-- koreader直下、settings直下も探す（2026-12-19実機報告）。
+-- ファイル名の揺れ（.txt等）は自動では拾わない。
+function Frame:_airports_candidates()
+    local base = DataStorage:getFullDataDir()
+    return {
+        { path = self:_airports_path(),
+            label = "正規の配置先", canonical = true },
+        { path = base
+                .. "/plugins/adsbradar.koplugin/airports_jp.json",
+            label = "プラグインフォルダ内" },
+        { path = base .. "/airports_jp.json",
+            label = "koreader直下" },
+        { path = base .. "/settings/airports_jp.json",
+            label = "settings直下" },
+    }
 end
 
--- 設定画面の状態行に出す短い文言。
+-- 空港データを読み込む。未配置・破損ではオーバーレイを黙って
+-- 無効にし、状態を設定画面と情報画面で示す。ファイルは
+-- 上書きも削除もしない。読めた場所を記録し、正規でない
+-- 場合は状態表示に含める。
+function Frame:_load_airports()
+    local found_corrupt = false
+    for _, candidate in ipairs(self:_airports_candidates()) do
+        local text = read_file(candidate.path)
+        if text then
+            local decoded = Profiles.json_decode(text)
+            local data, err = Airports.parse(decoded)
+            if data then
+                self.airports = data
+                self.airports_state = "ready"
+                self.airports_source = candidate.label
+                self.airports_source_canonical =
+                    candidate.canonical or false
+                self.airports_found_path = candidate.path
+                return
+            end
+            logger.warn("adsbradar: airports_jp.json corrupt:",
+                candidate.path, err)
+            found_corrupt = true
+        end
+    end
+    self.airports = nil
+    self.airports_source = nil
+    self.airports_source_canonical = false
+    self.airports_found_path = nil
+    self.airports_state = found_corrupt and "corrupt" or "missing"
+end
+
+-- 設定画面の状態行に出す文言。未配置時は期待する配置先の
+-- フルパスを示し、配置場所を照合できるようにする。
 function Frame:_airports_status_text()
     if self.airports_state == "ready" and self.airports then
         local generated = self.airports.meta.generated_at
-        return string.format("%d件%s",
+        local text = string.format("%d件%s",
             #self.airports.airports,
             generated and ("（" .. generated .. "生成）") or "")
+        if not self.airports_source_canonical
+                and self.airports_source then
+            text = text .. "（配置場所: "
+                .. self.airports_source .. "）"
+        end
+        return text
     elseif self.airports_state == "corrupt" then
         return "破損（読み込めない）"
     end
-    return "未配置"
+    return "未配置（期待: " .. self:_airports_path() .. "）"
 end
 
 function Frame:_select_profile(id, go_radar)
@@ -1344,6 +1456,53 @@ function Frame:_enforce_tile_cap(protect)
     return #evict
 end
 
+-- 背景キャッシュ全削除（確認付き）。
+function Frame:_confirm_delete_all_backgrounds()
+    local dialog
+    dialog = ConfirmBox:new{
+        text = "背景キャッシュを全て削除する。"
+            .. "共有タイルから再生成される。",
+        ok_text = "削除する",
+        cancel_text = "やめる",
+        ok_callback = function()
+            UIManager:close(dialog)
+            self:_invalidate_backgrounds()
+            self._cache_stats_cache = nil
+            self:_set_notice("背景キャッシュを削除した。")
+            UIManager:setDirty(self, "full")
+        end,
+        cancel_callback = function()
+            UIManager:close(dialog)
+        end,
+    }
+    UIManager:show(dialog)
+end
+
+-- 共有タイルキャッシュ全削除（確認付き）。
+function Frame:_confirm_delete_tiles()
+    local dialog
+    dialog = ConfirmBox:new{
+        text = "共有タイルキャッシュを全て削除する。"
+            .. "背景も再生成が必要になる。",
+        ok_text = "削除する",
+        cancel_text = "やめる",
+        ok_callback = function()
+            UIManager:close(dialog)
+            local dir = self:_tiles_dir()
+            os.execute("rm -f '" .. dir:gsub("'", "'\\''")
+                .. "'/*.adst")
+            self:_invalidate_backgrounds()
+            self._cache_stats_cache = nil
+            self:_set_notice("タイルキャッシュを削除した。")
+            UIManager:setDirty(self, "full")
+        end,
+        cancel_callback = function()
+            UIManager:close(dialog)
+        end,
+    }
+    UIManager:show(dialog)
+end
+
 -- 空域1件分の背景キャッシュ削除（確認付き）。
 function Frame:_confirm_delete_profile_backgrounds(profile)
     local dialog
@@ -1946,6 +2105,8 @@ function Frame:paintTo(bb, x, y)
             self:_paint_profiles(bb, L)
         elseif self.screen_id == "settings" then
             self:_paint_settings(bb, L)
+        elseif self.screen_id == "cache" then
+            self:_paint_cache(bb, L)
         elseif self.screen_id == "info" then
             self:_paint_info(bb, L)
         elseif self.screen_id == "flight" then
@@ -1994,12 +2155,10 @@ function Frame:_draw_button(bb, L, rect, label, filled, action,
     local label_fit = fit_text(label, size, true,
         rect.w - math.floor(16 * L.scale))
     local dimen = text_dimen(label_fit, size, true)
-    -- 実機では字形が寸法より下へ描かれ、ボタン枠の下辺に
-    -- 被るため、中央より少し上へ寄せる（2026-12-19実機確認）。
+    -- 文字は四角の中央に置く（2026-12-19実機確認で上寄せを修正）。
     draw_text(bb, label_fit,
         rect.x + math.floor((rect.w - dimen.w) / 2),
-        rect.y + math.floor((rect.h - dimen.h) / 2)
-            - math.floor(6 * L.scale),
+        rect.y + math.floor((rect.h - dimen.h) / 2),
         size, true, filled and WHITE or BLACK)
     if action then
         self:_add_button(rect, action)
@@ -2060,6 +2219,7 @@ function Frame:_paint_bottom_bar(bb, L)
             or (tab.id == "settings"
                 and (self.screen_id == "profiles"
                     or self.screen_id == "info"
+                    or self.screen_id == "cache"
                     or self.screen_id == "selector"))
         self:_draw_button(bb, L, rect, tab.label, active,
             function() self:_on_tab(tab.id) end,
@@ -2069,7 +2229,21 @@ end
 
 function Frame:_on_tab(id)
     if id == "close" then
-        self:close()
+        -- 誤タップ防止のため確認画面を挟む（2026-12-19実機確認）。
+        local dialog
+        dialog = ConfirmBox:new{
+            text = "プラグインを閉じる。",
+            ok_text = "閉じる",
+            cancel_text = "やめる",
+            ok_callback = function()
+                UIManager:close(dialog)
+                self:close()
+            end,
+            cancel_callback = function()
+                UIManager:close(dialog)
+            end,
+        }
+        UIManager:show(dialog)
         return
     end
     if id == "flight" then
@@ -2164,10 +2338,7 @@ function Frame:_paint_radar(bb, L)
         self.screen_id = "selector"
         UIManager:setDirty(self, "full")
     end)
-    draw_text(bb, string.format("%.6f, %.6f  %d km  %d機",
-        profile.lat, profile.lon, self.range_km, #self.aircraft),
-        L.margin, math.floor(54 * scale),
-        math.floor(15 * scale), false, DARK_GRAY)
+    -- 座標・レンジ・機体数は表示しない（2026-12-19実機確認）。
     -- 右上：取得情報＋電池アイコン＋パーセントを横並びにする。
     local status = self:_fetch_status_text()
     local status_size = math.floor(17 * scale)
@@ -2187,7 +2358,7 @@ function Frame:_paint_radar(bb, L)
         self.fetch_state == "failed" and BLACK or DARK_GRAY)
     if capacity then
         local ix = hx + status_dimen.w + gap
-        draw_battery_icon(bb, ix, hy + math.floor(4 * scale),
+        draw_battery_icon(bb, ix, hy + math.floor(10 * scale),
             scale, capacity, charging)
         draw_text(bb, batt_text,
             ix + icon_w + math.floor(6 * scale), hy,
@@ -2293,9 +2464,9 @@ function Frame:_paint_aircraft(bb, L)
     end
     self.radar_items = items
     local label_size = math.floor(15 * L.scale)
-    -- 行間は詰める。ラベルは数字と英大文字が主で下方向への
-    -- はみ出しが小さいため、文字サイズの約1.05倍で足りる。
-    local line_h = math.floor(label_size * 1.05)
+    -- 行間は文字サイズの約1.25倍とる。1.05倍では3行が
+    -- 被った（2026-12-19実機確認）。
+    local line_h = math.floor(label_size * 1.25)
     local chosen, rects = Adsb.select_labels(items,
         self.settings:get("max_labels") or 20,
         self.selected_hex, self.settings:get("units"),
@@ -2455,8 +2626,8 @@ function Frame:_paint_radar_panel(bb, L)
     local x = L.w - L.panel_w + math.floor(16 * scale)
     local w = L.panel_w - math.floor(32 * scale)
     local y = L.header_h + math.floor(20 * scale)
-    draw_text(bb, "レンジ", x, y, math.floor(18 * scale),
-        true, DARK_GRAY)
+    draw_text(bb, "レンジ", x, y - math.floor(14 * scale),
+        math.floor(18 * scale), true, DARK_GRAY)
     y = y + math.floor(36 * scale)
     local btn_w = math.floor((w - math.floor(16 * scale)) / 2)
     local btn_h = math.floor(64 * scale)
@@ -2527,16 +2698,20 @@ function Frame:_paint_radar_panel(bb, L)
             false, DARK_GRAY)
         y = y + math.floor(30 * scale)
     end
-    -- 出典表示、常時表示（仕様書4.1／5.1）。パネル幅では
-    -- 切り詰められるため、左下の広い場所へ小さく出す。
-    -- draw_textは背景色を指定しないため不透明な地は描かれない。
+    -- 出典表示、常時表示（仕様書4.1／5.1）。下部タブの
+    -- 「閉じる」の真上に右寄せで置く（2026-12-19実機確認）。
+    -- 白地は敷かず、白い縁取りのみで描く。
     local attr_size = math.floor(13 * scale)
-    local attr_y = L.content_h - math.floor(52 * scale)
-    draw_text(bb, "地図: 国土地理院 最適化ベクトルタイル（加工）",
-        L.margin, attr_y, attr_size, false, DARK_GRAY)
-    draw_text(bb, "航空機: adsb.fi Open Data",
-        L.margin, attr_y + math.floor(24 * scale), attr_size,
-        false, DARK_GRAY)
+    local attr_y = L.content_h - math.floor(56 * scale)
+    local credit1 = "地図: 国土地理院 最適化ベクトルタイル（加工）"
+    local credit2 = "航空機: adsb.fi Open Data"
+    draw_text_halo(bb, credit1,
+        L.w - L.margin - text_dimen(credit1, attr_size, false).w,
+        attr_y, attr_size, false, DARK_GRAY, false)
+    draw_text_halo(bb, credit2,
+        L.w - L.margin - text_dimen(credit2, attr_size, false).w,
+        attr_y + math.floor(24 * scale), attr_size, false,
+        DARK_GRAY, false)
 end
 
 function Frame:_set_range(range_km)
@@ -2870,14 +3045,14 @@ function Frame:_paint_flight(bb, L)
     end
     local age = self.detail_seen_at
         and (os.time() - self.detail_seen_at) or nil
+    -- 鮮度は簡素に示す（2026-12-19実機確認）。
     local freshness
     if present then
-        freshness = string.format("受信中（位置情報 %s秒前）",
-            ac.seen_pos_s
-                and tostring(math.floor(ac.seen_pos_s)) or "不明")
+        local seen = ac.seen_pos_s
+            and math.floor(ac.seen_pos_s) or age or 0
+        freshness = string.format("受信中（%d秒前）", seen)
     else
-        freshness = string.format(
-            "信号消失：最終受信 %s秒前（最終既知の値を表示）",
+        freshness = string.format("信号消失：%s秒前",
             age and tostring(age) or "不明")
     end
     local rows = {
@@ -2900,7 +3075,7 @@ function Frame:_paint_flight(bb, L)
     }
     -- 左列：項目と値を下線区切りで並べる。文字は線から離す。
     local left_w = math.floor(640 * scale)
-    local label_w = math.floor(220 * scale)
+    local label_w = math.floor(264 * scale)
     local row_h = math.floor(54 * scale)
     local row_size = math.floor(19 * scale)
     local ry = y
@@ -2981,9 +3156,13 @@ function Frame:_paint_flight(bb, L)
     local state = self.route_state
     local route_size = math.floor(18 * scale)
     local function route_line(text, bold)
-        draw_fit(bb, text, rx, route_y, rw, route_size,
-            bold or false, BLACK)
-        route_y = route_y + math.floor(36 * scale)
+        -- 空港名が長い場合は2行まで折り返す。
+        for _, line in ipairs(wrap_text(text, route_size,
+                bold or false, rw, 2)) do
+            draw_text(bb, line, rx, route_y, route_size,
+                bold or false, BLACK)
+            route_y = route_y + math.floor(36 * scale)
+        end
     end
     if not Route.usable_callsign(ac.callsign) then
         route_line("コールサインがないため照会できない。")
@@ -3463,86 +3642,21 @@ function Frame:_settings_rows()
                 .. self:_airports_status_text())
             UIManager:setDirty(self, "full")
         end)
+    -- 個別のキャッシュ容量と削除は詳細画面へ分ける。
+    -- 設定トップには合計だけを置く（2026-12-19実機確認）。
     local stats = self:_cache_stats()
-    row("　共有タイルキャッシュ",
-        string.format("%d枚・%s（上限%s）",
-            stats.tiles.count, fmt_bytes(stats.tiles.bytes),
-            fmt_bytes(self.tile_cap_bytes)), nil)
-    row("　背景キャッシュ合計",
-        string.format("%d件・%s", stats.backgrounds.count,
-            fmt_bytes(stats.backgrounds.bytes)), nil)
     row("　キャッシュ合計",
         fmt_bytes(stats.tiles.bytes + stats.backgrounds.bytes),
-        nil)
-    -- 空域ごとの背景キャッシュ（有無・容量・最終使用）。
-    -- タップでその空域分だけ削除する（確認付き）。
-    for _, profile in ipairs(Profiles.all(self.profile_state)) do
-        local per = stats.per_profile[profile.id]
-        if per and per.count > 0 then
-            local p = profile
-            row("　　背景: " .. p.name,
-                string.format("%d件・%s・%s", per.count,
-                    fmt_bytes(per.bytes),
-                    per.used > 0
-                        and os.date("%m/%d", per.used) or "-"),
-                function()
-                    self:_confirm_delete_profile_backgrounds(p)
-                end)
-        else
-            row("　　背景: " .. profile.name, "なし", nil)
-        end
-    end
-    row("　背景キャッシュを削除", "実行", function()
-        local dialog
-        dialog = ConfirmBox:new{
-            text = "背景キャッシュを全て削除する。"
-                .. "共有タイルから再生成される。",
-            ok_text = "削除する",
-            cancel_text = "やめる",
-            ok_callback = function()
-                UIManager:close(dialog)
-                self:_invalidate_backgrounds()
-                self._cache_stats_cache = nil
-                self:_set_notice("背景キャッシュを削除した。")
-                UIManager:setDirty(self, "full")
-            end,
-            cancel_callback = function()
-                UIManager:close(dialog)
-            end,
-        }
-        UIManager:show(dialog)
-    end)
-    row("　共有タイルキャッシュを削除", "実行", function()
-        local dialog
-        dialog = ConfirmBox:new{
-            text = "共有タイルキャッシュを全て削除する。"
-                .. "背景も再生成が必要になる。",
-            ok_text = "削除する",
-            cancel_text = "やめる",
-            ok_callback = function()
-                UIManager:close(dialog)
-                local dir = self:_tiles_dir()
-                os.execute("rm -f '" .. dir:gsub("'", "'\\''")
-                    .. "'/*.adst")
-                self:_invalidate_backgrounds()
-                self._cache_stats_cache = nil
-                self:_set_notice("タイルキャッシュを削除した。")
-                UIManager:setDirty(self, "full")
-            end,
-            cancel_callback = function()
-                UIManager:close(dialog)
-            end,
-        }
-        UIManager:show(dialog)
-    end)
-    row("　キャッシュ破損検証", "実行", function()
-        self:_verify_tile_cache()
-    end)
+        function()
+            self.screen_id = "cache"
+            self.cache_page = 1
+            UIManager:setDirty(self, "full")
+        end)
     section("情報", true)
     row("　アップデートを確認", "v" .. VERSION, function()
         self:_check_update()
     end)
-    row("　バージョン・出典・利用条件", "開く", function()
+    row("　出典・利用条件", "開く", function()
         self.screen_id = "info"
         UIManager:setDirty(self, "full")
     end)
@@ -3617,10 +3731,233 @@ function Frame:_paint_settings(bb, L)
     end
 end
 
-function Frame:_paint_info(bb, L)
-    local y = self:_header(bb, L, "情報")
+-- キャッシュ詳細画面の行。個別容量の確認と、確認付き削除を
+-- ここに集める（2026-12-19実機確認）。
+function Frame:_cache_rows()
+    local rows = {}
+    local function section(text)
+        rows[#rows + 1] = { section = text }
+    end
+    local function row(label, value, action)
+        rows[#rows + 1] = {
+            label = label, value = value, action = action,
+        }
+    end
+    local stats = self:_cache_stats()
+    section("共有タイル")
+    row("　共有タイルキャッシュ",
+        string.format("%d枚・%s（上限%s）",
+            stats.tiles.count, fmt_bytes(stats.tiles.bytes),
+            fmt_bytes(self.tile_cap_bytes)), nil)
+    row("　共有タイルキャッシュを削除", "実行", function()
+        self:_confirm_delete_tiles()
+    end)
+    row("　キャッシュ破損検証", "実行", function()
+        self:_verify_tile_cache()
+    end)
+    section("背景")
+    row("　背景キャッシュ合計",
+        string.format("%d件・%s", stats.backgrounds.count,
+            fmt_bytes(stats.backgrounds.bytes)), nil)
+    row("　背景キャッシュを削除", "実行", function()
+        self:_confirm_delete_all_backgrounds()
+    end)
+    -- 空域ごとの背景キャッシュ（有無・容量・最終使用）。
+    -- タップでその空域分だけ削除する（確認付き）。
+    for _, profile in ipairs(Profiles.all(self.profile_state)) do
+        local per = stats.per_profile[profile.id]
+        if per and per.count > 0 then
+            local prof = profile
+            row("　　背景: " .. prof.name,
+                string.format("%d件・%s・%s", per.count,
+                    fmt_bytes(per.bytes),
+                    per.used > 0
+                        and os.date("%m/%d", per.used) or "-"),
+                function()
+                    self:_confirm_delete_profile_backgrounds(prof)
+                end)
+        else
+            row("　　背景: " .. profile.name, "なし", nil)
+        end
+    end
+    section("合計")
+    row("　キャッシュ合計",
+        fmt_bytes(stats.tiles.bytes + stats.backgrounds.bytes),
+        nil)
+    return rows
+end
+
+function Frame:_paint_cache(bb, L)
+    local y0 = self:_header(bb, L, "キャッシュ詳細")
+    y0 = self:_paint_notice(bb, L, y0)
     local scale = L.scale
-    local airport_line = "空港データ: OurAirports（パブリックドメイン）"
+    local row_h = math.floor(60 * scale)
+    local rows = self:_cache_rows()
+    local per_page = math.max(1, math.floor(
+        (L.content_h - y0 - math.floor(170 * scale)) / row_h))
+    local pages = math.max(1, math.ceil(#rows / per_page))
+    self.cache_page = self.cache_page or 1
+    if self.cache_page > pages then
+        self.cache_page = pages
+    end
+    local y = y0
+    local text_size = math.floor(19 * scale)
+    local first = (self.cache_page - 1) * per_page + 1
+    for i = first, math.min(#rows, first + per_page - 1) do
+        local row = rows[i]
+        local underline_y = y + row_h - math.floor(8 * scale)
+        if row.section then
+            draw_text(bb, row.section, L.margin,
+                y + math.floor(6 * scale),
+                math.floor(18 * scale), true, DARK_GRAY)
+            bb:paintRect(L.margin, underline_y,
+                L.w - 2 * L.margin, 2, GRAY)
+        else
+            local rect = {
+                x = L.margin, y = y,
+                w = L.w - 2 * L.margin, h = row_h,
+            }
+            if row.action then
+                self:_add_button(rect, row.action)
+            end
+            draw_fit(bb, row.label,
+                L.margin + math.floor(16 * scale),
+                y + math.floor(6 * scale),
+                math.floor((L.w - 2 * L.margin) * 0.62),
+                text_size, false, BLACK)
+            local value = row.value or ""
+            local vd = text_dimen(value, text_size, true)
+            draw_text(bb, value,
+                L.w - L.margin - math.floor(16 * scale) - vd.w,
+                y + math.floor(6 * scale),
+                text_size, true, BLACK)
+            bb:paintRect(L.margin, underline_y,
+                L.w - 2 * L.margin, 1, LIGHT_GRAY)
+        end
+        y = y + row_h
+    end
+    if pages > 1 then
+        self:_paint_pager(bb, L, self.cache_page, pages,
+            function(page)
+                self.cache_page = page
+                UIManager:setDirty(self, "full")
+            end)
+    end
+    local back_rect = {
+        x = L.margin, y = L.content_h - math.floor(96 * scale),
+        w = math.floor(260 * scale), h = math.floor(68 * scale),
+    }
+    self:_draw_button(bb, L, back_rect, "設定へ戻る", false,
+        function()
+            self.screen_id = "settings"
+            UIManager:setDirty(self, "full")
+        end)
+end
+
+-- 端末情報（星空フォトフレームの設定画面を参考にした構成）。
+-- 取得できない値は推測で埋めず「不明」と示す。シェル実行を
+-- 伴うため短時間保持する。
+function Frame:_device_info()
+    local now = os.time()
+    if self._device_info_cache
+            and now - (self._device_info_at or 0) < 10 then
+        return self._device_info_cache
+    end
+    local lines = {}
+    local function add(label, value)
+        if value ~= nil and value ~= "" then
+            value = tostring(value)
+        else
+            value = "不明"
+        end
+        lines[#lines + 1] = { label = label, value = value }
+    end
+    add("adsbradar", "v" .. VERSION)
+    local ok_ver, koreader_ver = pcall(require, "version")
+    local koreader_str = nil
+    if ok_ver and type(koreader_ver) == "table"
+            and koreader_ver.getShortVersion then
+        local ok2, v = pcall(function()
+            return koreader_ver:getShortVersion()
+        end)
+        if ok2 then koreader_str = tostring(v) end
+    elseif ok_ver and type(koreader_ver) == "string" then
+        koreader_str = koreader_ver
+    end
+    add("KOReader", koreader_str)
+    add("端末", Device.model)
+    local firmware = Device.firmware_rev
+        or shell_output("cat /etc/prettyversion.txt")
+    if firmware then
+        firmware = tostring(firmware)
+            :gsub("%s*%(.*%)%s*$", "")
+    end
+    add("ファームウェア", firmware)
+    -- インターフェースごとのIPv4アドレス。
+    local ip_out = shell_output("ip -4 addr show")
+        or shell_output("ifconfig")
+    local found_ip = false
+    if ip_out then
+        local iface = nil
+        for line in ip_out:gmatch("[^\n]+") do
+            local name = line:match("^%d+:%s+([%w_%-%.]+)[:@]")
+                or line:match("^([%w_%-%.]+)%s+Link")
+            if name then iface = name end
+            local addr = line:match(
+                    "inet%s+(%d+%.%d+%.%d+%.%d+)")
+                or line:match(
+                    "inet addr:(%d+%.%d+%.%d+%.%d+)")
+            if addr and addr ~= "127.0.0.1" then
+                add("IP (" .. (iface or "?") .. ")", addr)
+                found_ip = true
+            end
+        end
+    end
+    if not found_ip then
+        add("IPアドレス", nil)
+    end
+    local ssid = shell_output("iwgetid -r")
+        or shell_output("lipc-get-prop com.lab126.wifid ssid")
+    if ssid and #ssid <= 40 then
+        add("Wi-Fi", ssid)
+    end
+    local capacity, charging = battery_info()
+    add("電池", capacity and string.format("%d%%%s", capacity,
+        charging and " 充電中" or "") or nil)
+    add("画面", string.format("%dx%d",
+        Screen:getWidth(), Screen:getHeight()))
+    local df = shell_output(
+        "df -k '" .. DataStorage:getFullDataDir() .. "'")
+    local avail_kb = df
+        and tonumber(df:match("%s(%d+)%s+%d+%%%s"))
+    add("空き容量", avail_kb
+        and string.format("%.1f GB", avail_kb / 1048576)
+        or nil)
+    local uptime = shell_output("cat /proc/uptime")
+    local up_sec = uptime
+        and tonumber(uptime:match("^(%d+)"))
+    if up_sec then
+        local d = math.floor(up_sec / 86400)
+        local h = math.floor(up_sec % 86400 / 3600)
+        local m = math.floor(up_sec % 3600 / 60)
+        add("稼働時間", d > 0
+            and string.format("%d日%d時間", d, h)
+            or string.format("%d時間%d分", h, m))
+    end
+    self._device_info_cache = lines
+    self._device_info_at = now
+    return lines
+end
+
+function Frame:_paint_info(bb, L)
+    local y = self:_header(bb, L, "出典・利用条件")
+    local scale = L.scale
+    -- 左側：出典と利用条件。右側：端末情報
+    -- （星空フォトフレームの設定画面を参考にした構成）。
+    local info_w = math.floor(500 * scale)
+    local info_x = L.w - L.margin - info_w
+    local left_w = info_x - L.margin - math.floor(56 * scale)
+    local airport_line = "空港データ: OurAirports（PD）"
     if self.airports_state == "ready" and self.airports then
         airport_line = airport_line .. " "
             .. self:_airports_status_text()
@@ -3635,33 +3972,79 @@ function Frame:_paint_info(bb, L)
         "ライセンス: MIT License",
         "Copyright (c) 2026 Tatsuki Yonezawa",
         "",
-        "地図: 国土地理院 最適化ベクトルタイルを加工して表示",
-        "航空機: adsb.fi Open Data（個人・非商用利用のみ）",
+        "地図: 国土地理院 最適化ベクトルタイルを",
+        "　加工して表示",
+        "航空機: adsb.fi Open Data",
+        "　（個人・非商用利用のみ）",
         "　出典表示と取得間隔の制限を守ること。",
-        "　商用利用や施設での公開展示には使わないこと。",
-        "推定経路: adsbdb.com（コールサインからの推定。",
-        "　実際の飛行と異なる場合がある。便詳細を開いた",
-        "　ときにだけ照会し、路線データは保存・再配布しない）",
+        "　商用利用や施設での公開展示には",
+        "　使わないこと。",
+        "推定経路: adsbdb.com",
+        "　コールサインからの推定。実際の飛行と",
+        "　異なる場合がある。便詳細を開いたとき",
+        "　にだけ照会し、路線データは保存・",
+        "　再配布しない。",
         airport_line,
-        "　配置先: settings/adsbradar/airports_jp.json",
-        "",
-        "表示は遅延・欠測を含む。航空管制・航法・安全判断には",
-        "使わないこと。",
-        "",
+        "表示は遅延・欠測を含む。航空管制・",
+        "航法・安全判断には使わないこと。",
         "データ配置: koreader/settings/adsbradar/",
-        "　profiles.json / settings.lua / airports_jp.json",
-        "　tiles/ / backgrounds/",
-        "地図は設定画面から更新するまで表示されない。",
-        string.format("画面: %d x %d", L.w, L.h),
+        "　profiles.json / settings.lua",
+        "　airports_jp.json / tiles/ / backgrounds/",
+        "地図は設定画面から更新するまで",
+        "表示されない。",
         "データ取得状態: " .. self:_fetch_status_text(),
     }
-    local size = math.floor(19 * scale)
+    -- 空港JSONの期待配置先をフルパスで示し、配置場所と
+    -- ファイル名を照合できるようにする。
+    local size = math.floor(17 * scale)
+    local path_lines = wrap_text(
+        "　期待配置先: " .. self:_airports_path(),
+        size, false, left_w, 3)
+    local insert_at = nil
+    for i, line in ipairs(lines) do
+        if line == airport_line then
+            insert_at = i
+            break
+        end
+    end
+    if insert_at then
+        for i = #path_lines, 1, -1 do
+            table.insert(lines, insert_at + 1, path_lines[i])
+        end
+    end
+    local ly = y
     for _, line in ipairs(lines) do
         if line ~= "" then
-            draw_fit(bb, line, L.margin, y, L.w - 2 * L.margin,
+            draw_fit(bb, line, L.margin, ly, left_w,
                 size, false, BLACK)
         end
-        y = y + math.floor(34 * scale)
+        ly = ly + math.floor(27 * scale)
+    end
+    -- 右側の端末情報パネル。縦線で区切り、項目名を左、
+    -- 値を右に寄せる。
+    bb:paintRect(info_x - math.floor(28 * scale), y,
+        2, L.content_h - y - math.floor(120 * scale), GRAY)
+    local iy = y
+    draw_text_centered(bb, "端末情報",
+        info_x + math.floor(info_w / 2), iy,
+        math.floor(20 * scale), true, BLACK)
+    iy = iy + math.floor(52 * scale)
+    local info_size = math.floor(15 * scale)
+    for _, line in ipairs(self:_device_info()) do
+        draw_text(bb, line.label, info_x, iy,
+            info_size, false, DARK_GRAY)
+        local vd = text_dimen(line.value, info_size, false)
+        if vd.w > info_w * 0.62 then
+            draw_fit(bb, line.value,
+                info_x + math.floor(info_w * 0.38), iy,
+                math.floor(info_w * 0.62), info_size,
+                false, BLACK)
+        else
+            draw_text(bb, line.value,
+                info_x + info_w - vd.w, iy,
+                info_size, false, BLACK)
+        end
+        iy = iy + math.floor(48 * scale)
     end
     local back_rect = {
         x = L.margin, y = L.content_h - math.floor(96 * scale),

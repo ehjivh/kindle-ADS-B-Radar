@@ -380,8 +380,12 @@ if item then
         flight_text("高度履歴") ~= nil)
     check("flight route labeled",
         flight_text("推定経路（adsbdb）") ~= nil
-        and flight_text("出発：HND") ~= nil
-        and flight_text("到着：KIX") ~= nil)
+        and flight_text("出発：HND / Haneda / Tokyo") ~= nil
+        and flight_text("到着：KIX / Kansai / Izumisano") ~= nil)
+    -- 鮮度は「受信中（N秒前）」のみ。
+    check("flight freshness simple",
+        flight_text("受信中（1秒前）") ~= nil
+        and flight_text("位置情報") == nil)
     -- 4文字レターコードは表示しない。
     check("flight route no icao code",
         flight_text("RJTT") == nil
@@ -496,12 +500,25 @@ check("range button not truncated",
     and drawn_exact("200 km") ~= nil)
 check("range button font small",
     drawn_exact("10 km").size <= 19, drawn_exact("10 km").size)
--- レンジボタンの文字は枠の下辺に被らないよう中央より上にある。
+-- レンジボタンの文字は四角の中央にある。
 -- ボタン矩形はy=152、h=64、文字寸法19のため中央は174である。
-check("range button text raised",
-    drawn_exact("10 km").y < 174
-    and drawn_exact("10 km").y >= 152,
+check("range button text centered",
+    drawn_exact("10 km").y == 174,
     drawn_exact("10 km").y)
+-- 座標・レンジ・機体数は表示しない。
+local coords_seen = false
+for _, d in ipairs(drawn_texts) do
+    if d.text:match("^%d+%.%d+, %d+%.%d+") then
+        coords_seen = true
+    end
+end
+check("no coords/range/count on radar", not coords_seen)
+-- クレジットは下部タブ「閉じる」（x>=1086、y>=1000）の真上。
+local credit = drawn_exact("航空機: adsb.fi Open Data")
+check("credits above close tab",
+    credit ~= nil and credit.y < 1000 and credit.y > 900
+    and credit.x > 900,
+    credit and (credit.x .. "," .. credit.y))
 check("credit map not truncated", drawn_exact(
     "地図: 国土地理院 最適化ベクトルタイル（加工）") ~= nil)
 check("credit adsb not truncated",
@@ -518,11 +535,11 @@ for _, d in ipairs(drawn_texts) do
 end
 check("no truncation ellipsis on radar", ellipsis == 0, ellipsis)
 -- 飛行機ラベル：白地の矩形を敷かず、白い縁取りで描くこと。
--- ラベル矩形の高さは行間15×3行＋4＝49であり、その高さの
+-- ラベル矩形の高さは行間18×3行＋4＝58であり、その高さの
 -- 白矩形が無いこと、白文字の縁取りが描かれていることで確かめる。
 local label_white_rect = 0
 for _, r in ipairs(radar_bb.rect_list) do
-    if r.color == 15 and r.h == 49 and r.w < 300 then
+    if r.color == 15 and r.h == 58 and r.w < 300 then
         label_white_rect = label_white_rect + 1
     end
 end
@@ -539,10 +556,11 @@ for _, d in ipairs(drawn_texts) do
     end
 end
 check("label halo painted", halo_count >= 4, halo_count)
--- 行間が詰まっていること（文字サイズ15の1.1倍以内）。
-check("label line spacing tight",
+-- 行間が文字サイズ15の1.2倍以上あること（被り防止）。
+check("label line spacing wide enough",
     label_ys["TEST1"] ~= nil and label_ys["5000ft"] ~= nil
-    and label_ys["5000ft"] - label_ys["TEST1"] <= 16,
+    and label_ys["5000ft"] - label_ys["TEST1"] >= 18
+    and label_ys["5000ft"] - label_ys["TEST1"] <= 21,
     label_ys["5000ft"] and label_ys["TEST1"]
         and (label_ys["5000ft"] - label_ys["TEST1"]))
 -- 一時通知は期限切れで消え、破損警告は戻ること。
@@ -580,7 +598,8 @@ drawn_texts = {}
 frame:paintTo(make_bb(), 0, 0)
 check("info on last settings page",
     drawn_exact("情報") ~= nil
-    and drawn_exact("　バージョン・出典・利用条件") ~= nil)
+    and drawn_exact("　出典・利用条件") ~= nil
+    and drawn_exact("　バージョン・出典・利用条件") == nil)
 
 -- 非ブロッキング照会：偽トランスポートで成功・中止・離脱を確かめる。
 do
@@ -688,6 +707,44 @@ do
     frame.screen_id = "flight"
 end
 
+-- 推定経路の長い空港名は2行に折り返し、切り詰めない。
+do
+    frame.screen_id = "flight"
+    frame.route_state = {
+        callsign = "TEST1", status = "done",
+        route = {
+            airline = "Test Air",
+            origin = {
+                iata = "HND",
+                name = "Tokyo International Airport Haneda "
+                    .. "Terminal One Domestic",
+                municipality = "Ota City Tokyo Metropolis",
+            },
+            destination = {
+                iata = "KIX", name = "Kansai",
+                municipality = "Izumisano",
+            },
+        },
+    }
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local route_lines, route_ellipsis = 0, 0
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("出発：HND", 1, true)
+                or d.text:find("Ota City", 1, true)
+                or d.text:find("Terminal One", 1, true) then
+            route_lines = route_lines + 1
+        end
+        if d.text:find("…", 1, true)
+                and d.text:find("HND", 1, true) then
+            route_ellipsis = route_ellipsis + 1
+        end
+    end
+    check("route wraps to two lines",
+        route_lines >= 2 and route_ellipsis == 0,
+        route_lines)
+end
+
 -- 信号消失：機体が居なくても最終既知と履歴を表示する。
 frame.aircraft = {}
 frame.screen_id = "flight"
@@ -700,6 +757,16 @@ for _, d in ipairs(drawn_texts) do
     end
 end
 check("signal lost state", lost_seen)
+local lost_simple = false
+for _, d in ipairs(drawn_texts) do
+    if d.text:match("^信号消失：%d+秒前$") then
+        lost_simple = true
+    end
+    if d.text:find("最終既知", 1, true) then
+        lost_simple = false
+    end
+end
+check("signal lost freshness simple", lost_simple)
 -- 未選択の便詳細はプレースホルダを表示する。
 local saved_detail = frame.detail_ac
 frame.detail_ac = nil
@@ -815,11 +882,44 @@ do
     frame:_load_airports()
     check("airports missing state",
         frame.airports_state == "missing"
-        and frame:_airports_status_text() == "未配置")
+        and frame:_airports_status_text():find("未配置", 1, true)
+            ~= nil
+        and frame:_airports_status_text():find(
+            "/tmp/adsb_smoke/settings/adsbradar/airports_jp.json",
+            1, true) ~= nil,
+        frame:_airports_status_text())
     local status_row = settings_row("空港データ")
     check("airports missing settings row", status_row ~= nil
-        and status_row.value == "未配置",
+        and status_row.value:find(
+            "/tmp/adsb_smoke/settings/adsbradar/airports_jp.json",
+            1, true) ~= nil,
         status_row and status_row.value)
+    -- 情報画面にも期待配置先のフルパスが出る。
+    frame.screen_id = "info"
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    local path_seen = false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("airports_jp.json", 1, true)
+                and d.text:find("/tmp/adsb_smoke", 1, true) then
+            path_seen = true
+        end
+    end
+    check("info shows expected airports path", path_seen)
+    check("info title and PD and device panel",
+        drawn_exact("出典・利用条件") ~= nil
+        and drawn_exact("端末情報") ~= nil)
+    local pd_seen, long_pd_seen = false, false
+    for _, d in ipairs(drawn_texts) do
+        if d.text:find("OurAirports（PD）", 1, true) then
+            pd_seen = true
+        end
+        if d.text:find("パブリックドメイン", 1, true) then
+            long_pd_seen = true
+        end
+    end
+    check("info PD notation", pd_seen and not long_pd_seen)
+    frame.screen_id = "radar"
     write_file(airports_path, "not json {")
     frame:_load_airports()
     check("airports corrupt state",
@@ -833,6 +933,28 @@ do
     write_file(airports_path, fixture_json)
     frame:_load_airports()
     check("airports restored", frame.airports_state == "ready")
+    -- 代替場所（koreader直下）からも読み、配置場所を示す。
+    os.remove(airports_path)
+    write_file("/tmp/adsb_smoke/airports_jp.json", fixture_json)
+    frame:_load_airports()
+    check("airports loaded from alternate location",
+        frame.airports_state == "ready"
+        and frame:_airports_status_text():find(
+            "koreader直下", 1, true) ~= nil,
+        frame:_airports_status_text())
+    os.remove("/tmp/adsb_smoke/airports_jp.json")
+    -- ファイル名の揺れは拾わない。
+    write_file(airports_path .. ".txt", fixture_json)
+    frame:_load_airports()
+    check("airports txt suffix not picked up",
+        frame.airports_state == "missing",
+        frame.airports_state)
+    os.remove(airports_path .. ".txt")
+    write_file(airports_path, fixture_json)
+    frame:_load_airports()
+    check("airports restored canonical",
+        frame.airports_state == "ready"
+        and frame.airports_source_canonical == true)
 
     -- 地図更新の確認ダイアログに概算と差分確認が出る。
     frame:_confirm_map_update("current")
@@ -872,12 +994,48 @@ do
     check("cache stats per profile",
         stats.per_profile["builtin_misato"] ~= nil
         and stats.per_profile["builtin_misato"].count >= 1)
+    -- 設定トップには合計のみ。個別はキャッシュ詳細画面へ。
     check("cache settings rows",
-        settings_row("共有タイルキャッシュ") ~= nil
-        and settings_row("キャッシュ合計") ~= nil
-        and settings_row("背景: 紀美野") ~= nil
+        settings_row("キャッシュ合計") ~= nil
+        and settings_row("キャッシュ合計").action ~= nil
+        and settings_row("共有タイルキャッシュ") == nil
+        and settings_row("背景: 紀美野") == nil
         and settings_row("空港・滑走路オーバーレイ") ~= nil
         and settings_row("アップデートを確認") ~= nil)
+    local function cache_row(label_part)
+        for _, row in ipairs(frame:_cache_rows()) do
+            if row.label and row.label:find(label_part, 1, true) then
+                return row
+            end
+        end
+        return nil
+    end
+    check("cache detail rows",
+        cache_row("共有タイルキャッシュ") ~= nil
+        and cache_row("背景キャッシュ合計") ~= nil
+        and cache_row("背景: 紀美野") ~= nil
+        and cache_row("背景キャッシュを削除") ~= nil
+        and cache_row("共有タイルキャッシュを削除") ~= nil
+        and cache_row("キャッシュ破損検証") ~= nil)
+    -- 合計行から詳細画面へ遷移し、戻れること。
+    settings_row("キャッシュ合計").action()
+    check("cache detail navigation",
+        frame.screen_id == "cache", frame.screen_id)
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("cache detail paints",
+        drawn_exact("キャッシュ詳細") ~= nil
+        and drawn_exact("設定へ戻る") ~= nil)
+    -- 詳細画面の削除は確認付き。
+    cache_row("背景キャッシュを削除").action()
+    local cache_delete_confirm = last_shown()
+    check("cache detail delete confirm",
+        cache_delete_confirm ~= nil
+        and cache_delete_confirm.text:find(
+            "背景キャッシュを全て削除", 1, true) ~= nil,
+        cache_delete_confirm and cache_delete_confirm.text)
+    cache_delete_confirm.cancel_callback()
+    frame.screen_id = "settings"
     -- 2回目の更新は全て304で、背景索引は変わらない
     -- （変更なしでは背景を無効化しない）。
     local index_path =
@@ -979,8 +1137,18 @@ do
     _G.github_release_mode = "none"
 end
 
+-- 閉じるは確認画面を挟み、キャンセルで留まる。
+frame:_on_tab("close")
+local close_confirm = shown[#shown]
+check("close confirmation shown", close_confirm ~= nil
+    and close_confirm.text:find("プラグインを閉じる", 1, true)
+        ~= nil and not frame.closed,
+    close_confirm and close_confirm.text)
+close_confirm.cancel_callback()
+check("close cancelled stays", not frame.closed)
+frame:_on_tab("close")
+shown[#shown].ok_callback()
 -- 閉じると回転が復元され、タイマーが止まる。
-frame:close()
 check("frame closed", frame.closed)
 check("rotation restored", Screen._rot == 0, Screen._rot)
 

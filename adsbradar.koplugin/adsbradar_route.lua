@@ -75,21 +75,19 @@ function Route.parse(decoded)
     }
 end
 
--- 空港1件の表示行。例：「KIX 関西国際空港（泉佐野市）」
--- 4文字レターコード（空港ICAOコード）は表示しない
--- （2026-12-19実機確認）。
+-- 空港1件の表示行。「IATAコード / 空港名 / 自治体名」の形式
+-- （2026-12-19実機確認）。欠けた要素は省く。4文字レター
+-- コード（空港ICAOコード）は表示しない。
 function Route.airport_text(airport)
     if not airport then return "不明" end
-    local text = airport.iata or ""
-    if airport.name then
-        text = text ~= "" and (text .. " " .. airport.name)
-            or airport.name
-    end
+    local parts = {}
+    if airport.iata then parts[#parts + 1] = airport.iata end
+    if airport.name then parts[#parts + 1] = airport.name end
     if airport.municipality then
-        text = text .. "（" .. airport.municipality .. "）"
+        parts[#parts + 1] = airport.municipality
     end
-    if text == "" then return "不明" end
-    return text
+    if #parts == 0 then return "不明" end
+    return table.concat(parts, " / ")
 end
 
 --------------------------------------------------------------------------

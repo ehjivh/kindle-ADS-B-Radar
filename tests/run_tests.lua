@@ -139,6 +139,26 @@ end
 
 do
     check("builtins count", #Profiles.BUILTINS == 8)
+    -- 組み込みプリセットの空港表記はIATAコード（IDは不変）。
+    local preset_names = {}
+    for _, b in ipairs(Profiles.BUILTINS) do
+        preset_names[b.id] = b.name
+    end
+    check("preset names use IATA",
+        preset_names["builtin_rjbb"]:find("（KIX）", 1, true)
+            ~= nil
+        and preset_names["builtin_rjoo"]:find("（ITM）", 1, true)
+            ~= nil
+        and preset_names["builtin_rjtt"]:find("（HND）", 1, true)
+            ~= nil
+        and preset_names["builtin_rjaa"]:find("（NRT）", 1, true)
+            ~= nil
+        and preset_names["builtin_rjff"]:find("（FUK）", 1, true)
+            ~= nil
+        and preset_names["builtin_roah"]:find("（OKA）", 1, true)
+            ~= nil
+        and preset_names["builtin_rjbb"]:find("RJBB", 1, true)
+            == nil)
     local roah
     for _, b in ipairs(Profiles.BUILTINS) do
         if b.id == "builtin_roah" then roah = b end
@@ -525,10 +545,11 @@ do
         and route.origin.icao == "RJTT"
         and route.destination.iata == "KIX"
         and route.airline == "All Nippon Airways")
-    -- 4文字レターコードは表示しない（IATA＋空港名＋自治体名）。
+    -- 4文字レターコードは表示しない。
+    -- 形式は「IATAコード / 空港名 / 自治体名」。
     check("route airport text",
         Route.airport_text(route.origin)
-            == "HND Tokyo Haneda（Tokyo）",
+            == "HND / Tokyo Haneda / Tokyo",
         Route.airport_text(route.origin))
     check("route airport text no icao",
         Route.airport_text({ icao = "RJTT" }) == "不明"
