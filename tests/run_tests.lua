@@ -16,6 +16,7 @@ local Route = require("adsbradar_route")
 local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
+local DeviceLogic = require("adsbradar_device")
 
 local passed, failed = 0, 0
 local failures = {}
@@ -1605,6 +1606,224 @@ do
     check("nearby list grouped and sorted",
         #grouped.arr == 2 and grouped.arr[1].hex == "a2"
         and #grouped.dep == 1 and #grouped.ground == 1)
+end
+
+
+--------------------------------------------------------------------------
+-- 端末判定・軽量モード・フォント補正（v1.2.6）
+--------------------------------------------------------------------------
+
+do
+    -- 低解像度判定：800x600（横置き・縦置きとも）は軽量対象、
+    -- PW3 1448x1072は対象外。長辺1000pxちょうどは対象外。
+    check("low res basic landscape",
+        DeviceLogic.is_low_res(800, 600, nil))
+    check("low res basic portrait",
+        DeviceLogic.is_low_res(600, 800, nil))
+    check("low res pw3 not low",
+        not DeviceLogic.is_low_res(1448, 1072, nil))
+    check("low res boundary 1000",
+        not DeviceLogic.is_low_res(1000, 750, nil)
+        and DeviceLogic.is_low_res(999, 750, nil))
+    -- モデル名にBasicを含む場合は寸法によらず対象
+    -- （大文字小文字を問わない）。
+    check("low res model basic",
+        DeviceLogic.is_low_res(1448, 1072, "Kindle Basic")
+        and DeviceLogic.is_low_res(1448, 1072, "kindle BASIC 7")
+        and not DeviceLogic.is_low_res(1448, 1072,
+            "Kindle Paperwhite"))
+    -- 不明値は通常モード（PW3を壊さない）。
+    check("low res unknown is full",
+        not DeviceLogic.is_low_res(nil, nil, nil)
+        and not DeviceLogic.is_low_res(0, 0, nil)
+        and not DeviceLogic.is_low_res(nil, nil, 42))
+
+    -- 設定の解決：手動が自動判定に優先し、不明値は自動。
+    check("light auto on basic",
+        DeviceLogic.light_mode("auto", 800, 600, nil))
+    check("light auto off pw3",
+        not DeviceLogic.light_mode("auto", 1448, 1072, nil))
+    check("light manual on pw3",
+        DeviceLogic.light_mode("on", 1448, 1072, nil))
+    check("light manual off basic",
+        not DeviceLogic.light_mode("off", 800, 600, nil))
+    check("light unknown setting is auto",
+        DeviceLogic.light_mode("bogus", 800, 600, nil)
+        and not DeviceLogic.light_mode(nil, 1448, 1072, nil))
+    check("light setting labels",
+        DeviceLogic.setting_label("auto", true)
+            == "自動（現在ON）"
+        and DeviceLogic.setting_label("auto", false)
+            == "自動（現在OFF）"
+        and DeviceLogic.setting_label("on", true) == "ON"
+        and DeviceLogic.setting_label("off", false) == "OFF")
+    check("light state labels",
+        DeviceLogic.state_label("auto", true) == "自動ON"
+        and DeviceLogic.state_label("auto", false) == "自動OFF"
+        and DeviceLogic.state_label("on", true) == "手動ON"
+        and DeviceLogic.state_label("off", false) == "手動OFF")
+
+    -- DPI推定。
+    check("estimate dpi basic",
+        DeviceLogic.estimate_dpi(800, 600) == 167
+        and DeviceLogic.estimate_dpi(600, 800) == 167)
+    check("estimate dpi pw3",
+        DeviceLogic.estimate_dpi(1448, 1072) == 300)
+    check("estimate dpi unknown is reference",
+        DeviceLogic.estimate_dpi(nil, nil) == 300
+        and DeviceLogic.estimate_dpi(0, 0) == 300)
+
+    -- フォント補正：PW3は1倍（従来と同一）、167ppiは300/167倍、
+    -- 上限1.8・下限1、不明DPIは1倍。
+    check("font factor pw3 is 1",
+        DeviceLogic.font_factor(300) == 1
+        and DeviceLogic.font_factor(400) == 1)
+    check("font factor basic",
+        approx(DeviceLogic.font_factor(167), 300 / 167, 0.001))
+    check("font factor capped",
+        DeviceLogic.font_factor(100) == 1.8)
+    check("font factor unknown is 1",
+        DeviceLogic.font_factor(nil) == 1
+        and DeviceLogic.font_factor(0) == 1
+        and DeviceLogic.font_factor("x") == 1)
+    -- 物理サイズの同等性：名目19の文字は、PW3では19pt、
+    -- 800x600・167ppiではレイアウト倍率×補正で約19ptに戻り、
+    -- DPI換算後の物理サイズ（pt×DPI/300）がほぼ一致する。
+    local pw3_pt = DeviceLogic.font_point_size(19, 1448, 1072, 300)
+    local basic_pt = DeviceLogic.font_point_size(19, 800, 600, 167)
+    check("font point pw3 nominal", approx(pw3_pt, 19, 0.001),
+        pw3_pt)
+    check("font point basic near nominal",
+        approx(basic_pt, 19, 0.4), basic_pt)
+    check("font physical parity",
+        approx(basic_pt * 167 / 300,
+            pw3_pt * DeviceLogic.layout_scale(800, 600), 0.25),
+        basic_pt * 167 / 300)
+    check("layout scale pw3 is 1",
+        DeviceLogic.layout_scale(1448, 1072) == 1
+        and DeviceLogic.layout_scale(nil, nil) == 1)
+
+    -- 取得間隔の下限（軽量時のみ）。
+    check("polling floor mains",
+        DeviceLogic.polling_interval(10, "mains", true) == 30
+        and DeviceLogic.polling_interval(20, "mains", true) == 30
+        and DeviceLogic.polling_interval(60, "mains", true) == 60)
+    check("polling floor battery",
+        DeviceLogic.polling_interval(20, "battery", true) == 60
+        and DeviceLogic.polling_interval(60, "battery", true) == 60)
+    check("polling full unchanged",
+        DeviceLogic.polling_interval(10, "mains", false) == 10
+        and DeviceLogic.polling_interval(15, "battery", false)
+            == 15)
+
+    -- ラベル上限・空港ラベル上限・履歴・全面更新・照会ペース。
+    check("label cap light",
+        DeviceLogic.label_cap(20, true) == 10
+        and DeviceLogic.label_cap(30, true) == 10
+        and DeviceLogic.label_cap(10, true) == 10
+        and DeviceLogic.label_cap(0, true) == 0
+        and DeviceLogic.label_cap(20, false) == 20)
+    check("airport label cap light",
+        DeviceLogic.airport_label_cap("code", 40, true) == 20
+        and DeviceLogic.airport_label_cap("name", 25, true) == 12
+        and DeviceLogic.airport_label_cap("runway", 15, true) == 7
+        and DeviceLogic.airport_label_cap("code", 40, false) == 40)
+    check("history points light",
+        DeviceLogic.history_max_points(true) == 120
+        and DeviceLogic.history_max_points(false) == 240)
+    check("full refresh period light",
+        DeviceLogic.full_refresh_period(true) == 60
+        and DeviceLogic.full_refresh_period(false) == 30)
+    check("nearby route delay light",
+        DeviceLogic.nearby_route_delay(true) == 0.3
+        and DeviceLogic.nearby_route_delay(false) == 0)
+    check("label candidate steps light",
+        DeviceLogic.label_candidate_steps(true)
+            < DeviceLogic.label_candidate_steps(false))
+
+    -- 背景キャッシュキー：軽量分は通常分と区別され、
+    -- 通常分のキーは従来形式のまま分解できる。
+    local profile = { id = "builtin_misato",
+        lat = 34.144528, lon = 135.406139 }
+    local full_key = Background.key(profile, 50, "WADLR", 760)
+    local light_key = Background.key(profile, 50, "W-D--", 418, true)
+    check("background key light suffix",
+        light_key:sub(-2) == "|L" and full_key:sub(-2) ~= "|L"
+        and Background.file_name(light_key)
+            ~= Background.file_name(full_key))
+    local parsed_light = Background.parse_key(light_key)
+    local parsed_full = Background.parse_key(full_key)
+    check("background key parse light",
+        parsed_light ~= nil and parsed_light.light == true
+        and parsed_light.size_px == 418
+        and parsed_light.layer_sig == "W-D--"
+        and parsed_full ~= nil and parsed_full.light == false)
+
+    -- 履歴上限の切替で既存分も切り捨てられる。
+    local h = History.new({ max_points = 5 })
+    for t = 1, 5 do
+        h:append("aaa", { t = t * 10, alt_ft = 1000 })
+    end
+    h:set_max_points(2)
+    check("history set max points trims",
+        #h:points("aaa") == 2
+        and h:points("aaa")[1].t == 40
+        and h.max_points == 2)
+
+    -- 空港ラベル上限の上書きでは点と滑走路線は減らない。
+    local data = Airports.parse({
+        airports = {
+            { ident = "RJBB", name = "Kansai", type = "large_airport",
+              lat = 34.427299, lon = 135.244003, iata = "KIX" },
+            { ident = "RJOO", name = "Itami", type = "large_airport",
+              lat = 34.780853, lon = 135.440829, iata = "ITM" },
+            { ident = "RJZZ", name = "Small", type = "small_airport",
+              lat = 34.15, lon = 135.41 },
+        },
+        runways = {
+            { airport = "RJBB", le = "06R", he = "24L",
+              le_lat = 34.42, le_lon = 135.23,
+              he_lat = 34.44, he_lon = 135.26 },
+        },
+    })
+    local function dist0() return 5 end
+    local capped = Airports.visible(data, 10, dist0, 1)
+    local allowed = 0
+    for _, item in ipairs(capped) do
+        if item.label_allowed then allowed = allowed + 1 end
+    end
+    check("airport label override keeps points and runways",
+        #capped == 3 and allowed == 1
+        and capped[1].runways ~= nil
+        and #capped[1].runways == 1)
+    local uncapped = Airports.visible(data, 10, dist0)
+    local allowed_all = 0
+    for _, item in ipairs(uncapped) do
+        if item.label_allowed then allowed_all = allowed_all + 1 end
+    end
+    check("airport label default cap", allowed_all == 3)
+
+    -- ラベル候補探索の削減とオフセット倍率。
+    local items = {
+        { ac = { hex = "a", callsign = "A", dist_km = 5,
+                 alt_ft = 10000, gs_kt = 250 }, x = 400, y = 300 },
+        { ac = { hex = "b", callsign = "B", dist_km = 6,
+                 alt_ft = 10000, gs_kt = 250 }, x = 402, y = 300 },
+    }
+    local function measure(lines) return 80, 18 * #lines end
+    local bounds = { x = 0, y = 0, w = 800, h = 600 }
+    local chosen_l, rects_l = Adsb.place_labels(items, 10, nil,
+        "ftkt", measure, bounds,
+        { max_steps = 1, offset_scale = 0.55 })
+    check("labels light steps still place",
+        chosen_l[1] and chosen_l[2]
+        and rects_l[1].x == 400 + 8,
+        rects_l[1] and rects_l[1].x)
+    -- 既定（PW3相当）では従来のオフセット14のまま。
+    local chosen_f, rects_f = Adsb.place_labels(items, 20, nil,
+        "ftkt", measure, bounds)
+    check("labels full offset unchanged",
+        chosen_f[1] and rects_f[1].x == 400 + 14)
 end
 
 print(string.format("passed %d, failed %d", passed, failed))

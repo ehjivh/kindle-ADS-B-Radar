@@ -129,7 +129,10 @@ end
 -- 戻り値は {airport=, dist_km=, mode=, label=, label_allowed=,
 -- runways=} の一覧で、種別の大きい順・近い順に並ぶ。
 -- ラベル上限を超えた分は label_allowed=false（点のみ描く）。
-function Airports.visible(data, range_km, distance_fn)
+-- max_labels_override（任意）は軽量モードでラベル上限だけを
+-- 下げるためのもので、点と滑走路線の対象は変えない。
+function Airports.visible(data, range_km, distance_fn,
+        max_labels_override)
     local mode = Airports.display_mode(range_km)
     local items = {}
     for _, airport in ipairs(data.airports) do
@@ -152,7 +155,8 @@ function Airports.visible(data, range_km, distance_fn)
         if ra ~= rb then return ra < rb end
         return a.dist_km < b.dist_km
     end)
-    local max_labels = Airports.MAX_LABELS[mode] or 20
+    local max_labels = max_labels_override
+        or Airports.MAX_LABELS[mode] or 20
     local out = {}
     for i, item in ipairs(items) do
         if i > Airports.MAX_POINTS then break end

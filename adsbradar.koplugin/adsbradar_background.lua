@@ -37,18 +37,28 @@ Background.GRAY = {
 -- キャッシュキー：プロファイルの同一性＋中心＋レンジ＋有効なレイヤー
 -- 署名＋ピクセル寸法。いずれかが変われば別のキーになるため、
 -- 編集済みプロファイルに古い背景が表示されることはない。
-function Background.key(profile, range_km, layer_sig, size_px)
-    return string.format("%s|%.6f,%.6f|%d|%s|%d",
+-- 軽量モードでは末尾へ"|L"を付け、簡略化・レイヤー省略済みの
+-- 背景を通常背景と取り違えない。通常時のキーは従来と同一で
+-- あり、既存キャッシュはそのまま使える。
+function Background.key(profile, range_km, layer_sig, size_px, light)
+    local key = string.format("%s|%.6f,%.6f|%d|%s|%d",
         profile.id, profile.lat, profile.lon,
         range_km, layer_sig, size_px)
+    if light then key = key .. "|L" end
+    return key
 end
 
 -- キャッシュキーを分解する。{profile_id=, lat=, lon=,
--- range_km=, layer_sig=, size_px=} またはnilを返す。
+-- range_km=, layer_sig=, size_px=, light=} またはnilを返す。
 -- プロファイル別キャッシュ管理と、更新タイルに影響される
--- 背景だけの無効化に使う。
+-- 背景だけの無効化に使う。末尾の"|L"は軽量モード生成分。
 function Background.parse_key(key)
     if type(key) ~= "string" then return nil end
+    local light = false
+    if key:sub(-2) == "|L" then
+        light = true
+        key = key:sub(1, -3)
+    end
     local id, lat, lon, range_km, sig, size = key:match(
         "^([^|]+)|(-?[%d%.]+),(-?[%d%.]+)|(%d+)|([^|]*)|(%d+)$")
     if not id then return nil end
@@ -57,6 +67,7 @@ function Background.parse_key(key)
         lat = tonumber(lat), lon = tonumber(lon),
         range_km = tonumber(range_km),
         layer_sig = sig, size_px = tonumber(size),
+        light = light,
     }
 end
 

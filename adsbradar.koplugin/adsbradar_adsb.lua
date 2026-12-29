@@ -190,10 +190,20 @@ end
 -- items：画面位置{ac=, x=, y=}の一覧。
 -- measure_fn(lines)は3段ラベルの幅と高さを返す。
 -- bounds（任意）{x=, y=, w=, h=}の外へは配置しない。
+-- opts（任意）{max_steps=, offset_scale=}：max_stepsは
+-- オフセット候補の段階数（既定7。軽量モードでは減らして
+-- 探索を軽くする）、offset_scaleは候補オフセットと余白へ
+-- 掛けるレイアウト倍率（既定1。小さい画面では候補の距離も
+-- 画面比で縮める。矩形自体の寸法はmeasure_fnの実寸を使う）。
 -- 項目番号をキーとする集合と、同じく項目番号をキーとする
 -- ラベル矩形（lines、leader、anchor_x、anchor_yを含む）を返す。
 function Adsb.place_labels(items, max_labels, selected_hex,
-        units, measure_fn, bounds)
+        units, measure_fn, bounds, opts)
+    local max_steps = (opts and opts.max_steps) or 7
+    local offset_scale = (opts and opts.offset_scale) or 1
+    local function so(v)
+        return math.floor(v * offset_scale + 0.5)
+    end
     local order = {}
     for i, item in ipairs(items) do
         order[#order + 1] = i
@@ -216,18 +226,19 @@ function Adsb.place_labels(items, max_labels, selected_hex,
         local item = items[i]
         local lines = Adsb.label_lines(item.ac, units)
         local w, h = measure_fn(lines)
-        local rw, rh = w + 8, h + 4
+        local rw, rh = w + so(8), h + so(4)
         -- 候補位置（矩形左上）。先頭が既定位置であり、以降は
         -- 記号の周囲を近い順に回る。最後に段階的に遠ざける。
+        local gap = so(14)
         local base = {
-            { 14, -math.floor(rh / 2) },
-            { 14, -rh - 10 },
-            { 14, 10 },
-            { -14 - rw, -math.floor(rh / 2) },
-            { -14 - rw, -rh - 10 },
-            { -14 - rw, 10 },
-            { -math.floor(rw / 2), -rh - 16 },
-            { -math.floor(rw / 2), 16 },
+            { gap, -math.floor(rh / 2) },
+            { gap, -rh - so(10) },
+            { gap, so(10) },
+            { -gap - rw, -math.floor(rh / 2) },
+            { -gap - rw, -rh - so(10) },
+            { -gap - rw, so(10) },
+            { -math.floor(rw / 2), -rh - so(16) },
+            { -math.floor(rw / 2), so(16) },
         }
         local candidates = {}
         for _, p in ipairs(base) do
@@ -237,8 +248,8 @@ function Adsb.place_labels(items, max_labels, selected_hex,
         -- 段階的に遠くまで、斜め方向も含めて増やす。
         -- 遠い候補ほど引き出し線は長くなるが、ラベル同士の
         -- 重なりより可読性を優先する。
-        for step = 1, 7 do
-            local dx, dy = step * 36, step * 26
+        for step = 1, max_steps do
+            local dx, dy = so(step * 36), so(step * 26)
             for _, p in ipairs(base) do
                 candidates[#candidates + 1] = { p[1] + dx, p[2] }
                 candidates[#candidates + 1] = { p[1] - dx, p[2] }
@@ -255,7 +266,7 @@ function Adsb.place_labels(items, max_labels, selected_hex,
             end
             -- 記号を中心とする円周上の候補（45度刻み）。
             -- 半径を段階的に広げ、矩形の中心を円周へ置く。
-            local radius = 70 + step * 55
+            local radius = so(70 + step * 55)
             for deg = 0, 315, 45 do
                 local a = math.rad(deg)
                 candidates[#candidates + 1] = {
@@ -278,7 +289,8 @@ function Adsb.place_labels(items, max_labels, selected_hex,
             if inside then
                 local collides = false
                 for _, other in ipairs(accepted) do
-                    if rects_overlap(rect, other, 2) then
+                    if rects_overlap(rect, other,
+                            math.max(1, so(2))) then
                         collides = true
                         break
                     end
@@ -305,9 +317,9 @@ end
 
 -- 旧名。配置まで行うplace_labelsへの委譲である。
 function Adsb.select_labels(items, max_labels, selected_hex,
-        units, measure_fn, bounds)
+        units, measure_fn, bounds, opts)
     return Adsb.place_labels(items, max_labels, selected_hex,
-        units, measure_fn, bounds)
+        units, measure_fn, bounds, opts)
 end
 
 -- 連続失敗n回後の指数バックオフ遅延。

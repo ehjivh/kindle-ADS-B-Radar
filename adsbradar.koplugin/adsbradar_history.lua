@@ -89,6 +89,19 @@ function History:prune(now, keep_hex)
     end
 end
 
+-- 機体ごとの最大点数を変更する（軽量モード切替用）。
+-- 上限を下げた場合は既存の履歴も古い順に切り捨てる。
+function History:set_max_points(max_points)
+    max_points = tonumber(max_points)
+    if not max_points or max_points < 1 then return end
+    self.max_points = math.floor(max_points)
+    for _, entry in pairs(self.by_hex) do
+        while #entry.points > self.max_points do
+            table.remove(entry.points, 1)
+        end
+    end
+end
+
 function History:points(hex)
     local entry = self.by_hex[hex]
     return entry and entry.points or {}

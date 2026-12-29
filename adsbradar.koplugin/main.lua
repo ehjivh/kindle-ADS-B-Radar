@@ -1,5 +1,5 @@
 --[[--
-Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.5（SPEC.md）。
+Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.6（SPEC.md）。
 
 横置きE-Inkレーダー：任意またはプリセットの空域中心の周囲の航空機を表示し、
 背景地図は国土地理院・最適化ベクトルタイルから端末内で生成して
@@ -11,6 +11,8 @@ Kindle ADS-B Radar（adsbradar.koplugin）――v1.2.5（SPEC.md）。
 空港・滑走路オーバーレイ（利用者が配置したOurAirports抽出JSON）、
 キャッシュ管理、GitHub Releasesによる自己更新、ダークモード、設定、
 空港発着表（AirLabs、キー未設定時はadsb.fi近傍推定）。
+無印Kindle第7世代（800x600・167ppi）向け軽量モード
+（自動判定・手動切替、フォントのDPI補正）を持つ。
 Phase 4（ISS等）は実装しない。
 --]]--
 
@@ -46,9 +48,10 @@ local Route = require("adsbradar_route")
 local Airports = require("adsbradar_airports")
 local Update = require("adsbradar_update")
 local AirLabs = require("adsbradar_airlabs")
+local DeviceLogic = require("adsbradar_device")
 
 local Screen = Device.screen
-local VERSION = "1.2.5"
+local VERSION = "1.2.6"
 
 -- 実行中コード（このmain.lua）の場所を読み込み時に捕捉する。
 -- 自己更新の対象フォルダは、標準パスを仮定せずここから導出
@@ -158,6 +161,7 @@ local DEFAULTS = {
     airport_codeshare_aggregate = true, -- コードシェア便の集約
     airport_hide_past = false, -- 10分以上前の過去便を非表示
     airport_auto_refresh = false, -- 空港タブ表示中の自動更新
+    light_mode = "auto", -- auto／on／off（軽量モード）
 }
 
 --------------------------------------------------------------------------
@@ -300,8 +304,30 @@ end
 -- 描画補助
 --------------------------------------------------------------------------
 
+-- フォントのポイント数へ掛けるDPI補正倍率。呼び出し側の
+-- sizeは「名目サイズ×レイアウト倍率（ピクセル比）」であり、
+-- ポイント指定はKOReaderがパネルDPIで換算するため、低DPI
+-- 端末では文字だけ二重に縮む。Frame:_layoutが端末DPIから
+-- 300/DPI倍（上限1.8、下限1）をここへ設定し、物理的な
+-- 文字サイズをPW3（300ppi）と同等に保つ。PW3では1倍で
+-- 従来と完全に同じ描画になる。軽量モードのON／OFFとは
+-- 独立に、DPIだけで決まる。
+local font_factor = 1
+
+local function face_for(bold, size)
+    return Font:getFace(bold and "tfont" or "cfont",
+        math.max(6, math.floor(size * font_factor + 0.5)))
+end
+
+-- 文字を縮める場合の下限（呼び出し側のsize単位）。
+-- PW3では従来どおり11、低DPI端末では物理サイズが同じに
+-- なるよう補正倍率で割る（800x600では約6.1）。
+local function min_font_size()
+    return 11 / font_factor
+end
+
 local function text_dimen(text, size, bold)
-    local face = Font:getFace(bold and "tfont" or "cfont", size)
+    local face = face_for(bold, size)
     local w = TextWidget:new{ text = text, face = face }
     local dimen = w:getSize()
     if w.free then w:free() end
@@ -309,7 +335,7 @@ local function text_dimen(text, size, bold)
 end
 
 local function draw_text(bb, text, x, y, size, bold, color)
-    local face = Font:getFace(bold and "tfont" or "cfont", size)
+    local face = face_for(bold, size)
     local w = TextWidget:new{
         text = text, face = face, fgcolor = color or BLACK,
     }
@@ -357,11 +383,16 @@ local function draw_fit(bb, text, x, y, max_w, size, bold, color)
 end
 
 -- 省略記号は端末フォントに無く文字化けするため使わず、
--- max_wに収まる文字サイズを求める（下限11）。
+-- max_wに収まる文字サイズを求める。下限は物理サイズで
+-- PW3の11相当とし、刻みも補正倍率に合わせて細かくする
+-- （PW3では下限11・刻み1で従来どおり）。
 local function fit_font_size(text, max_w, size, bold)
     local s = size
-    while s > 11 and text_dimen(text, s, bold).w > max_w do
-        s = s - 1
+    local floor_size = min_font_size()
+    local step = 1 / font_factor
+    while s > floor_size
+            and text_dimen(text, s, bold).w > max_w do
+        s = math.max(floor_size, s - step)
     end
     return s
 end
@@ -552,7 +583,7 @@ end
 -- 重ねる。strong時は上下左右も加えた8方向で縁を太くする。
 local function draw_text_halo(bb, text, x, y, size, bold, color,
         strong)
-    local face = Font:getFace(bold and "tfont" or "cfont", size)
+    local face = face_for(bold, size)
     local w = TextWidget:new{
         text = text, face = face, fgcolor = WHITE,
     }
@@ -881,6 +912,8 @@ function Frame:init()
     self.aircraft = {}
     self.selected_hex = nil
     self.history = History.new()
+    self.history:set_max_points(
+        DeviceLogic.history_max_points(self:_light_mode()))
     self.detail_ac = nil -- 便詳細の最終既知スナップショット
     self.detail_seen_at = nil -- その機体を最後に見た取得時刻
     self.detail_pos_full = false -- 位置のフル桁表示（行タップで切替）
@@ -944,9 +977,81 @@ function Frame:init()
     self:_schedule_tick()
 end
 
+-- 画面寸法。取得できない場合は基準パネル寸法へ落とし、
+-- 判定や描画を壊さない。
+function Frame:_screen_size()
+    local ok, w, h = pcall(function()
+        return Screen:getWidth(), Screen:getHeight()
+    end)
+    if ok and tonumber(w) and tonumber(h)
+            and w > 0 and h > 0 then
+        return w, h
+    end
+    return DeviceLogic.REFERENCE_W, DeviceLogic.REFERENCE_H
+end
+
+-- 端末モデル名。取得できない場合はnil（解像度だけで判定）。
+function Frame:_device_model()
+    local ok, model = pcall(function() return Device.model end)
+    if ok and type(model) == "string" and model ~= "" then
+        return model
+    end
+    local ok2, model2 = pcall(function()
+        if Device.getModel then return Device:getModel() end
+        return nil
+    end)
+    if ok2 and type(model2) == "string" and model2 ~= "" then
+        return model2
+    end
+    return nil
+end
+
+-- パネルDPI。端末から取得し、取れない場合は解像度から
+-- 推定する（800x600級は167、PW3級は300）。
+function Frame:_dpi(w, h)
+    local dpi = nil
+    local ok, v = pcall(function()
+        if Screen.getDPI then return Screen:getDPI() end
+        return nil
+    end)
+    if ok then dpi = tonumber(v) end
+    if not dpi or dpi <= 0 then
+        local ok2, v2 = pcall(function()
+            return Screen.dpi or Device.dpi
+        end)
+        if ok2 then dpi = tonumber(v2) end
+    end
+    if not dpi or dpi <= 0 then
+        dpi = DeviceLogic.estimate_dpi(w, h)
+    end
+    return dpi
+end
+
+-- 軽量モード設定（"auto"／"on"／"off"。不明値は"auto"）。
+function Frame:_light_setting()
+    local setting = self.settings
+        and self.settings:get("light_mode")
+    if setting == "on" or setting == "off" then
+        return setting
+    end
+    return "auto"
+end
+
+-- 軽量モードが現在有効かどうか。手動設定が自動判定に優先する。
+function Frame:_light_mode(w, h)
+    if not w or not h then
+        w, h = self:_screen_size()
+    end
+    return DeviceLogic.light_mode(self:_light_setting(),
+        w, h, self:_device_model())
+end
+
 function Frame:_layout()
-    local w, h = Screen:getWidth(), Screen:getHeight()
-    local scale = math.min(w / 1448, h / 1072)
+    local w, h = self:_screen_size()
+    local scale = DeviceLogic.layout_scale(w, h)
+    local dpi = self:_dpi(w, h)
+    -- フォント補正はレイアウト倍率とは分離し、DPIだけで決める。
+    font_factor = DeviceLogic.font_factor(dpi)
     local header_h = math.floor(96 * scale)
     local bar_h = math.floor(72 * scale)
     local panel_w = math.floor(360 * scale)
@@ -958,6 +1063,8 @@ function Frame:_layout()
         - math.floor(64 * scale)
     return {
         w = w, h = h, scale = scale,
+        dpi = dpi, font_factor = font_factor,
+        light = self:_light_mode(w, h),
         header_h = header_h, bar_h = bar_h,
         content_h = h - bar_h,
         margin = math.floor(36 * scale),
@@ -1189,11 +1296,16 @@ function Frame:_power_mode()
     return charging and "mains" or "battery"
 end
 
+-- 取得間隔。軽量モードでは設定値によらず下限を上げる
+-- （常時給電30秒、電池60秒）。「更新」ボタン等の手動取得は
+-- この制限を受けない。
 function Frame:_interval()
-    if self:_power_mode() == "mains" then
-        return self.settings:get("interval_mains") or 20
-    end
-    return self.settings:get("interval_battery") or 60
+    local mode = self:_power_mode()
+    local setting = mode == "mains"
+        and (self.settings:get("interval_mains") or 20)
+        or (self.settings:get("interval_battery") or 60)
+    return DeviceLogic.polling_interval(setting, mode,
+        self:_light_mode())
 end
 
 function Frame:_start_keep_awake()
@@ -1399,8 +1511,16 @@ end
 function Frame:_bg_key()
     local L = self:_layout()
     local layers = self:_layers_effective(self.range_km)
+    if L.light then
+        -- 軽量モードでは細部レイヤー（行政界・河川）を描かず、
+        -- 生成を軽くする。設定値自体は変えないため、軽量を
+        -- 切れば従来の表示へ戻る。キーにも軽量印を付け、
+        -- 通常背景と取り違えない。
+        layers.admin = false
+        layers.river = false
+    end
     return Background.key(self:_current_profile(), self.range_km,
-        layer_signature(layers), L.radar_r * 2), L, layers
+        layer_signature(layers), L.radar_r * 2, L.light), L, layers
 end
 
 function Frame:_ensure_background()
@@ -1490,6 +1610,16 @@ function Frame:_generate_background()
         { layer = "WA", kind = "coast", on = layers.water,
           gray4 = Background.GRAY.coast, brush = 3 },
     }
+    -- 線の太さは画面比で縮める（PW3では従来どおり。
+    -- 小さい画面で線だけ相対的に太くならないようにする）。
+    local function brush_for(pass)
+        local brush = pass.brush or 2
+        if scale < 1 then
+            return math.max(1,
+                math.floor(brush * scale + 0.5))
+        end
+        return brush
+    end
     -- 全タイルを一度に読み込む。
     local loaded = {}
     for _, t in ipairs(tiles) do
@@ -1528,6 +1658,15 @@ function Frame:_generate_background()
                                 pts[#pts + 1] = px
                                 pts[#pts + 1] = py
                             end
+                            if L.light and #pts >= 6 then
+                                -- 軽量モードでは画面座標で
+                                -- さらに簡略化し、スパン生成の
+                                -- 線分数を減らす。共有タイル
+                                -- キャッシュ自体は変えない。
+                                pts = Projection.simplify(pts,
+                                    DeviceLogic
+                                        .LIGHT_BG_SIMPLIFY_TOL_PX)
+                            end
                             screen_paths[#screen_paths + 1] = {
                                 closed = path.closed, pts = pts,
                             }
@@ -1541,14 +1680,15 @@ function Frame:_generate_background()
                                     and f.vt_code < 5200 then
                                 for _, sp in ipairs(screen_paths) do
                                     self:_line_spans(sp.pts, sp.closed,
-                                        pass.brush, pass.gray4,
+                                        brush_for(pass), pass.gray4,
                                         add_span)
                                 end
                             end
                         else
                             for _, sp in ipairs(screen_paths) do
                                 self:_line_spans(sp.pts, sp.closed,
-                                    pass.brush, pass.gray4, add_span)
+                                    brush_for(pass), pass.gray4,
+                                    add_span)
                             end
                         end
                     end
@@ -1566,7 +1706,6 @@ function Frame:_generate_background()
             self:_bg_index_touch(file, key)
         end
     end
-    local _ = scale
 end
 
 -- 走査線の偶奇規則によるポリゴン塗りをスパンへ変換する。地物の
@@ -2580,10 +2719,13 @@ function Frame:_fetch_blocking(gen)
     self.paint_count = self.paint_count + 1
     if self.screen_id == "radar"
             or self.screen_id == "flight" then
-        -- 通常は部分更新とし、残像除去のため取得30回ごとに
-        -- 全面更新する（仕様書第7章）。
+        -- 通常は部分更新とし、残像除去のため一定回数ごとに
+        -- 全面更新する（仕様書第7章。通常30回ごと、
+        -- 軽量モードでは60回ごと。部分更新は不変）。
+        local period = DeviceLogic.full_refresh_period(
+            self:_light_mode())
         UIManager:setDirty(self,
-            self.paint_count % 30 == 0 and "full" or "ui")
+            self.paint_count % period == 0 and "full" or "ui")
     end
     self:_schedule_poll(interval)
 end
@@ -3009,7 +3151,8 @@ function Frame:_paint_aircraft(bb, L)
     -- 空き位置へオフセットして引き出し線で結ぶ（仕様書6.1）。
     -- 配置範囲は右ペインとヘッダー・タブを避ける。
     local chosen, rects = Adsb.place_labels(items,
-        self.settings:get("max_labels") or 20,
+        DeviceLogic.label_cap(
+            self.settings:get("max_labels") or 20, L.light),
         self.selected_hex, self.settings:get("units"),
         function(lines)
             local w = 0
@@ -3025,6 +3168,12 @@ function Frame:_paint_aircraft(bb, L)
             w = L.w - L.panel_w - math.floor(16 * L.scale),
             h = L.content_h - L.header_h
                 - math.floor(8 * L.scale),
+        }, {
+            -- 軽量モードでは衝突回避の候補探索を減らす。
+            -- 候補オフセットは画面比で縮める（PW3では不変）。
+            max_steps = DeviceLogic.label_candidate_steps(
+                L.light),
+            offset_scale = L.scale,
         })
     self.label_rects = rects
     -- 空港オーバーレイは航空機記号・ラベルの下に描く。
@@ -3052,8 +3201,10 @@ function Frame:_paint_aircraft(bb, L)
             -- 太くして強調する。
             local selected = item.ac.hex == self.selected_hex
             for j, line in ipairs(rect.lines) do
-                draw_text_halo(bb, line, rect.x + 4,
-                    rect.y + 2 + (j - 1) * line_h,
+                draw_text_halo(bb, line,
+                    rect.x + math.floor(4 * L.scale + 0.5),
+                    rect.y + math.floor(2 * L.scale + 0.5)
+                        + (j - 1) * line_h,
                     label_size, false,
                     item.ac.freshness == "stale" and GRAY or BLACK,
                     selected)
@@ -3073,12 +3224,17 @@ function Frame:_paint_airports(bb, L, aircraft_rects)
     end
     local profile = self:_current_profile()
     local cx, cy, r = L.radar_cx, L.radar_cy, L.radar_r
+    local mode = Airports.display_mode(self.range_km)
     local items = Airports.visible(self.airports, self.range_km,
         function(lat, lon)
             local dist = Projection.distance_bearing(
                 profile.lat, profile.lon, lat, lon)
             return dist
-        end)
+        end,
+        -- 軽量モードではラベル上限だけを下げ、空港点と
+        -- 滑走路線は従来どおり描く。
+        L.light and DeviceLogic.airport_label_cap(mode,
+            Airports.MAX_LABELS[mode], true) or nil)
     local label_size = math.floor(13 * L.scale)
     local drawn_rects = {}
     for _, rect in pairs(aircraft_rects or {}) do
@@ -3853,7 +4009,7 @@ function Frame:_paint_flight(bb, L)
     local function route_line(text)
         -- 収まらない場合は字を小さくし、それでも収まらなければ
         -- 折り返す。省略記号は使わない。
-        if text_dimen(text, 11, false).w > rw then
+        if text_dimen(text, min_font_size(), false).w > rw then
             for _, line in ipairs(wrap_text(text, route_size,
                     false, rw, 3)) do
                 draw_text(bb, line, rx, route_y, route_size,
@@ -4500,7 +4656,17 @@ function Frame:_nearby_route_next(queue)
                 return
             end
             UIManager:setDirty(self, "ui")
-            self:_nearby_route_next(queue)
+            -- 軽量モードでは次の照会まで間隔を空ける。
+            -- 機能自体は止めない。通常時は従来どおり即時。
+            local delay = DeviceLogic.nearby_route_delay(
+                self:_light_mode())
+            if delay > 0 then
+                self:_schedule(delay, function()
+                    self:_nearby_route_next(queue)
+                end)
+            else
+                self:_nearby_route_next(queue)
+            end
         end,
     })
 end
@@ -5379,6 +5545,7 @@ local POWER_LABEL = {
 
 function Frame:_settings_rows()
     local st = self.settings
+    local light = self:_light_mode()
     local rows = {}
     local function section(text, page_break)
         rows[#rows + 1] = {
@@ -5419,7 +5586,13 @@ function Frame:_settings_rows()
             end
             UIManager:setDirty(self, "full")
         end)
-    row("　ラベル最大数", tostring(st:get("max_labels")),
+    local max_labels = st:get("max_labels") or 20
+    local label_cap = DeviceLogic.label_cap(max_labels, light)
+    row("　ラベル最大数",
+        label_cap < max_labels
+            and string.format("%d（軽量%d）",
+                max_labels, label_cap)
+            or tostring(max_labels),
         function()
             st:set("max_labels", cycle_value(
                 st:get("max_labels"), { 0, 10, 20, 30 }))
@@ -5459,14 +5632,25 @@ function Frame:_settings_rows()
     -- 3/3地図・キャッシュ・情報）。項目過多による文字の
     -- 縮小を避けるため、章ごとに改ページする。
     section("取得・電源", true)
+    local function interval_value(setting_s, mode)
+        local effective = DeviceLogic.polling_interval(
+            setting_s, mode, light)
+        if effective > setting_s then
+            return string.format("%d秒（軽量%d秒）",
+                setting_s, effective)
+        end
+        return setting_s .. "秒"
+    end
     row("　取得間隔（常時給電）",
-        st:get("interval_mains") .. "秒", function()
+        interval_value(st:get("interval_mains") or 20,
+            "mains"), function()
             st:set("interval_mains", cycle_value(
                 st:get("interval_mains"), Adsb.INTERVALS))
             UIManager:setDirty(self, "full")
         end)
     row("　取得間隔（電池）",
-        st:get("interval_battery") .. "秒", function()
+        interval_value(st:get("interval_battery") or 60,
+            "battery"), function()
             st:set("interval_battery", cycle_value(
                 st:get("interval_battery"), Adsb.INTERVALS))
             UIManager:setDirty(self, "full")
@@ -5477,6 +5661,26 @@ function Frame:_settings_rows()
                 st:get("power_mode"),
                 { "auto", "mains", "battery" }))
             self:_sync_keep_awake()
+            UIManager:setDirty(self, "full")
+        end)
+    -- 軽量モード：自動（既定、低解像度端末で有効）／ON／OFF。
+    -- 手動設定は自動判定に優先し、値は保存される。切替時は
+    -- 背景キャッシュのキーが変わるため作り直し、取得間隔と
+    -- 高度履歴の上限もその場で反映する。
+    row("　軽量モード",
+        DeviceLogic.setting_label(self:_light_setting(), light),
+        function()
+            st:set("light_mode", cycle_value(
+                self:_light_setting(),
+                { "auto", "on", "off" }))
+            self._device_info_cache = nil
+            self.history:set_max_points(
+                DeviceLogic.history_max_points(
+                    self:_light_mode()))
+            self:_free_bg()
+            self.bg_state = "none"
+            self:_ensure_background()
+            self:_schedule_poll(self:_interval())
             UIManager:setDirty(self, "full")
         end)
     -- 明るさは端末全体の設定のため保存せず、実値を表示して
@@ -5963,8 +6167,11 @@ function Frame:_device_info()
     local capacity, charging = battery_info()
     add("電池", capacity and string.format("%d%%%s", capacity,
         charging and " 充電中" or "") or nil)
-    add("画面", string.format("%dx%d",
-        Screen:getWidth(), Screen:getHeight()))
+    local screen_w, screen_h = self:_screen_size()
+    add("画面", string.format("%dx%d・%dppi",
+        screen_w, screen_h, self:_dpi(screen_w, screen_h)))
+    add("軽量モード", DeviceLogic.state_label(
+        self:_light_setting(), self:_light_mode()))
     local df = shell_output(
         "df -k '" .. DataStorage:getFullDataDir() .. "'")
     local avail_kb = df
@@ -6145,17 +6352,38 @@ function Frame:_paint_info(bb, L)
     local device_lines = self:_device_info()
     local info_size = math.floor(15 * scale)
     local avail_h = back_y - math.floor(16 * scale) - iy
-    while info_size > 11 and #device_lines > 0
+    local info_floor = min_font_size()
+    while info_size > info_floor and #device_lines > 0
             and math.floor(avail_h / #device_lines)
                 < text_dimen("あ", info_size, false).h
                     + math.floor(10 * scale) do
-        info_size = info_size - 1
+        info_size = math.max(info_floor,
+            info_size - 1 / font_factor)
     end
-    local info_row_h = #device_lines > 0
+    -- 下限まで縮めても収まらない場合は、字をさらに小さく
+    -- せず、左ペインのページ送りに合わせて端末情報を分ける。
+    local shown_lines = device_lines
+    local min_row_h = text_dimen("あ", info_size, false).h
+        + math.floor(10 * scale)
+    if #device_lines > 0
+            and avail_h / #device_lines < min_row_h then
+        local per_page_info = math.max(1,
+            math.floor(avail_h / min_row_h))
+        local info_pages = math.ceil(
+            #device_lines / per_page_info)
+        local first = ((self.info_page - 1) % info_pages)
+            * per_page_info + 1
+        shown_lines = {}
+        for i = first, math.min(#device_lines,
+                first + per_page_info - 1) do
+            shown_lines[#shown_lines + 1] = device_lines[i]
+        end
+    end
+    local info_row_h = #shown_lines > 0
         and math.min(math.floor(48 * scale),
-            math.floor(avail_h / #device_lines))
+            math.floor(avail_h / #shown_lines))
         or math.floor(48 * scale)
-    for _, line in ipairs(device_lines) do
+    for _, line in ipairs(shown_lines) do
         local label_w = math.floor(info_w * 0.38)
         local value_w = info_w - label_w
         local label_size = fit_font_size(

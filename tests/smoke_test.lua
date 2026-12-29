@@ -5,6 +5,7 @@
 package.path = "adsbradar.koplugin/?.lua;" .. package.path
 
 local scheduled = {}
+local scheduled_delays = {}
 local shown = {}
 local drawn_texts = {} -- {text=, size=} の記録（切り詰め検証用）
 
@@ -30,17 +31,26 @@ local Blitbuffer = {
 }
 package.preload["ffi/blitbuffer"] = function() return Blitbuffer end
 
+-- 画面寸法・DPI・モデル名は差し替え可能とし、後半で
+-- 無印Kindle第7世代（800x600・167ppi）を再現する。
+local screen_w, screen_h, screen_dpi = 1448, 1072, 300
+local device_model = "Kindle Paperwhite"
 local Screen = {
     DEVICE_ROTATED_CLOCKWISE = 1,
     DEVICE_ROTATED_COUNTER_CLOCKWISE = 2,
     _rot = 0,
 }
-function Screen:getWidth() return 1448 end
-function Screen:getHeight() return 1072 end
+function Screen:getWidth() return screen_w end
+function Screen:getHeight() return screen_h end
+function Screen:getDPI() return screen_dpi end
 function Screen:getRotationMode() return self._rot end
 function Screen:setRotationMode(m) self._rot = m end
 
 local Device = { screen = Screen }
+setmetatable(Device, { __index = function(_, k)
+    if k == "model" then return device_model end
+    return nil
+end })
 function Device:isKindle() return false end
 function Device:getPowerDevice()
     return {
@@ -119,10 +129,15 @@ package.preload["ui/widget/textwidget"] = function()
         return o
     end
     function TW:getSize()
-        -- 概算：1バイトあたり0.55×サイズ（日本語を過大評価する）
+        -- 概算：1バイトあたり0.4×サイズ（日本語を過大評価する）。
+        -- ポイント指定はDPIで換算されるため、ピクセル寸法には
+        -- DPI/300を掛ける（PW3・300ppiでは従来と同一。
+        -- 167ppiでは同じポイント数でもピクセルは約0.56倍）。
+        local px = screen_dpi / 300
         return {
-            w = math.floor(#self.text * self.face.size * 0.4),
-            h = self.face.size,
+            w = math.floor(#self.text * self.face.size * 0.4 * px),
+            h = math.max(1,
+                math.floor(self.face.size * px + 0.5)),
         }
     end
     function TW:paintTo(bb, x, y)
@@ -142,6 +157,7 @@ function UIManager:close(w) end
 function UIManager:setDirty(w, mode) end
 function UIManager:scheduleIn(delay, fn)
     scheduled[#scheduled + 1] = fn
+    scheduled_delays[#scheduled_delays + 1] = delay
 end
 function UIManager:unschedule(fn)
     for i, f in ipairs(scheduled) do
@@ -510,7 +526,10 @@ if item then
     check("flight telemetry update fetches",
         (_G.adsbfi_requests or 0) > fetch_before
         and frame.fetch_state == "ok",
-        _G.adsbfi_requests)
+        tostring(fetch_before) .. "->"
+            .. tostring(_G.adsbfi_requests) .. " "
+            .. tostring(frame.fetch_state) .. " "
+            .. tostring(frame.fetch_error))
     -- 鮮度は「受信中（N秒前）」のみ。
     check("flight freshness simple",
         flight_text("受信中（1秒前）") ~= nil
@@ -989,7 +1008,7 @@ do
     for _, d in ipairs(drawn_texts) do
         if (d.text == "ON" or d.text == "OFF"
                 or d.text == "開く" or d.text == "実行"
-                or d.text == "v1.2.5") and d.y < 920 then
+                or d.text == "v1.2.6") and d.y < 920 then
             seen = seen + 1
             if d.x + mock_w(d) ~= 1396 then aligned = false end
         end
@@ -2724,6 +2743,329 @@ do
         light_bb.rect_list[1].color)
     frame.bg = nil
     frame.bg_state = "none"
+end
+
+
+--------------------------------------------------------------------------
+-- 無印Kindle第7世代（800x600・167ppi）軽量モード（v1.2.6）
+-- PW3で閉じてから画面を差し替え、再起動相当で開き直す。
+-- 全画面が800x600へ収まり（文字・ボタンとも画面外へ出ない）、
+-- 軽量モードが自動ONになり、設定タップで循環することを見る。
+--------------------------------------------------------------------------
+
+do
+    frame:close()
+    screen_w, screen_h, screen_dpi = 800, 600, 167
+    device_model = "Kindle Basic"
+    plugin:open_frame()
+    frame = plugin.frame
+    run_scheduled(20)
+    check("basic frame opened", frame ~= nil and not frame.closed)
+    check("basic light auto on",
+        frame:_light_setting() == "auto"
+        and frame:_light_mode() == true
+        and frame:_layout().light == true)
+    check("basic dpi and font factor",
+        frame:_layout().dpi == 167
+        and math.abs(frame:_layout().font_factor
+            - 300 / 167) < 0.001,
+        frame:_layout().font_factor)
+    check("basic history cap 120",
+        frame.history.max_points == 120, frame.history.max_points)
+    local bg_key = frame:_bg_key()
+    check("basic background key has light mark",
+        bg_key:sub(-2) == "|L", bg_key)
+    check("basic background ready light",
+        frame.bg_state == "ready" and frame.bg ~= nil
+        and frame.bg.key:sub(-2) == "|L",
+        frame.bg_state)
+    -- 取得間隔の下限（設定20秒でも常時給電30秒・電池60秒）。
+    frame.settings:set("interval_mains", 20)
+    frame.settings:set("interval_battery", 20)
+    frame.settings:set("power_mode", "mains")
+    check("basic polling floor mains", frame:_interval() == 30,
+        frame:_interval())
+    frame.settings:set("power_mode", "battery")
+    check("basic polling floor battery", frame:_interval() == 60,
+        frame:_interval())
+    frame.settings:set("power_mode", "auto")
+    frame.settings:set("interval_battery", 60)
+    -- 手動更新は下限に妨げられない。
+    scheduled = {}
+    local fetch_before = _G.adsbfi_requests or 0
+    frame:_fetch_now()
+    run_scheduled(1)
+    check("basic manual update still fetches",
+        (_G.adsbfi_requests or 0) > fetch_before
+        and frame.fetch_state == "ok",
+        tostring(fetch_before) .. "->"
+            .. tostring(_G.adsbfi_requests) .. " "
+            .. tostring(frame.fetch_state) .. " "
+            .. tostring(frame.fetch_error))
+
+    local function pixel_w(d)
+        return math.floor(#d.text * d.size * 0.4 * 167 / 300)
+    end
+    local function pixel_h(d)
+        return math.max(1, math.floor(d.size * 167 / 300 + 0.5))
+    end
+    local function paint_fit(name)
+        drawn_texts = {}
+        local fit_bb = make_bb()
+        frame:paintTo(fit_bb, 0, 0)
+        local ok_fit, detail = true, nil
+        for _, d in ipairs(drawn_texts) do
+            if d.x < -2 or d.y < -2
+                    or d.x + pixel_w(d) > 802
+                    or d.y + pixel_h(d) > 602 then
+                ok_fit = false
+                detail = string.format("%s at %d,%d w%d h%d",
+                    d.text, d.x, d.y, pixel_w(d), pixel_h(d))
+                break
+            end
+        end
+        if ok_fit then
+            for _, b in ipairs(frame.buttons) do
+                local r = b.rect
+                if r.x < 0 or r.y < 0 or r.x + r.w > 800
+                        or r.y + r.h > 600 then
+                    ok_fit = false
+                    detail = string.format("button %d,%d %dx%d",
+                        r.x, r.y, r.w, r.h)
+                    break
+                end
+            end
+        end
+        check(name, ok_fit, detail)
+        return fit_bb
+    end
+    local function seen(text)
+        for _, d in ipairs(drawn_texts) do
+            if d.text == text then return d end
+        end
+        return nil
+    end
+
+    -- レーダー：ラベルは軽量上限10件まで。
+    frame.screen_id = "radar"
+    frame.selected_hex = nil
+    frame.range_km = 50
+    local many = {}
+    for i = 1, 15 do
+        many[i] = {
+            hex = string.format("lt%03d", i),
+            callsign = "LIGHT" .. i,
+            lat = 34.3, lon = 135.3, ground = false,
+            alt_ft = 10000 + i * 100, gs_kt = 300,
+            track_deg = 90, dist_km = 5 + i,
+            x_km = -32 + (i - 1) % 5 * 16,
+            y_km = 24 - math.floor((i - 1) / 5) * 24,
+            freshness = "fresh",
+        }
+    end
+    frame.aircraft = many
+    paint_fit("basic radar fits 800x600")
+    local label_count = 0
+    for _ in pairs(frame.label_rects or {}) do
+        label_count = label_count + 1
+    end
+    check("basic label cap 10", label_count <= 10
+        and label_count >= 5, label_count)
+    check("basic radar credit drawn",
+        seen("航空機: adsb.fi Open Data") ~= nil)
+
+    -- 便詳細。
+    frame.detail_ac = many[1]
+    frame.detail_seen_at = os.time()
+    frame.selected_hex = many[1].hex
+    for i = 1, 5 do
+        frame.history:append(many[1].hex, {
+            t = os.time() - 100 + i * 20,
+            alt_ft = 9000 + i * 200, gs_kt = 300,
+            lat = 34.3, lon = 135.3,
+        })
+    end
+    frame.route_state = {
+        status = "done",
+        route = {
+            airline = "Test Air",
+            origin = { iata_code = "HND",
+                municipality = "Tokyo" },
+            destination = { iata_code = "KIX",
+                municipality = "Izumisano" },
+        },
+    }
+    frame.screen_id = "flight"
+    paint_fit("basic flight fits 800x600")
+    check("basic flight fields",
+        seen("高度履歴") ~= nil and seen("推定経路（adsbdb）") ~= nil)
+
+    -- 空港タブ（近傍推定）。行経路照会は軽量ペース（0.3秒）で
+    -- 1件ずつ進み、機能自体は止まらない。
+    local route_requests = {}
+    frame.route_transport_factory = function(host, port)
+        local conn = { sent = false }
+        function conn:connect_step() return "done" end
+        function conn:handshake_step() return "done" end
+        function conn:send_step(data)
+            conn.cs = data:match("/v0/callsign/([%w%-]+)")
+            route_requests[#route_requests + 1] = conn.cs
+            return "done"
+        end
+        function conn:receive_step()
+            if conn.sent then return "closed" end
+            conn.sent = true
+            local body = '{"response":{"flightroute":{'
+                .. '"origin":{"iata_code":"HND"},'
+                .. '"destination":{"iata_code":"KIX"}}}}'
+            return "data", "HTTP/1.1 200 OK\r\n"
+                .. "Content-Length: " .. #body
+                .. "\r\n\r\n" .. body
+        end
+        function conn:close() end
+        return conn
+    end
+    frame.route_cache["ANA901"] = nil
+    frame.route_cache["JAL902"] = nil
+    frame.route_async_broken = false
+    frame.nearby_route_sig = nil
+    frame.settings:set("airport_iata", "KIX")
+    local function nearby_ac(hex, callsign)
+        return {
+            hex = hex, callsign = callsign,
+            lat = 34.43, lon = 135.30, ground = false,
+            alt_ft = 3000, gs_kt = 180, baro_rate_fpm = -700,
+            dist_km = 5.2, nearby_category = "arr",
+        }
+    end
+    frame.airport_cache["KIX"] = {
+        at = os.time(), mode = "nearby",
+        nearby = {
+            arr = { nearby_ac("arr901", "ANA901"),
+                nearby_ac("arr902", "JAL902") },
+            dep = {}, ground = {},
+        },
+    }
+    frame.screen_id = "airport"
+    frame.airport_view = "list"
+    frame.airport_direction = "arr"
+    frame.airport_page = 1
+    frame.airport_state = "ok"
+    frame.airport_mode = "nearby"
+    scheduled_delays = {}
+    paint_fit("basic airport fits 800x600")
+    run_scheduled(100)
+    local pace_seen = false
+    for _, delay in ipairs(scheduled_delays) do
+        if delay == 0.3 then pace_seen = true end
+    end
+    check("basic nearby route pace slowed",
+        pace_seen and #route_requests == 2
+        and route_requests[1] == "ANA901"
+        and route_requests[2] == "JAL902",
+        table.concat(route_requests, ","))
+    paint_fit("basic airport route filled fits")
+    check("basic airport route shown",
+        seen("HND → KIX") ~= nil)
+    frame.airport_view = "select"
+    paint_fit("basic airport select fits 800x600")
+    frame.airport_view = "list"
+
+    -- 空域セレクタとプロファイル一覧。
+    frame.screen_id = "selector"
+    paint_fit("basic selector fits 800x600")
+    frame.screen_id = "profiles"
+    paint_fit("basic profiles fits 800x600")
+
+    -- 設定3ページ。文字のポイント数はPW3相当へ戻る
+    -- （名目19→約18pt。ピクセルでは約10pxで画面比に合う）。
+    frame.settings:set("max_labels", 20)
+    frame.screen_id = "settings"
+    frame.settings_page = 1
+    paint_fit("basic settings page1 fits 800x600")
+    check("basic settings label cap shown",
+        seen("20（軽量10）") ~= nil)
+    frame.settings_page = 2
+    paint_fit("basic settings page2 fits 800x600")
+    local light_label = seen("　軽量モード")
+    check("basic settings light row auto on",
+        light_label ~= nil
+        and seen("自動（現在ON）") ~= nil
+        and seen("20秒（軽量30秒）") ~= nil)
+    check("basic settings font physical size",
+        light_label ~= nil and light_label.size >= 17
+        and light_label.size <= 19,
+        light_label and light_label.size)
+    frame.settings_page = 3
+    paint_fit("basic settings page3 fits 800x600")
+
+    -- キャッシュ詳細。
+    frame.screen_id = "cache"
+    frame.cache_page = 1
+    paint_fit("basic cache fits 800x600")
+    frame.cache_page = 2
+    paint_fit("basic cache page2 fits 800x600")
+
+    -- 出典・利用条件（クレジット）と端末情報。
+    frame.screen_id = "info"
+    frame._device_info_cache = nil
+    for page = 1, 3 do
+        frame.info_page = page
+        paint_fit("basic info page" .. page .. " fits 800x600")
+    end
+    frame.info_page = 1
+    paint_fit("basic info device panel fits")
+    check("basic device info light state",
+        seen("軽量モード") ~= nil and seen("自動ON") ~= nil
+        and seen("800x600・167ppi") ~= nil)
+
+    -- 設定タップで 自動→ON→OFF→自動 と循環し、保存される。
+    local function tap_light_row()
+        frame.screen_id = "settings"
+        frame.settings_page = 2
+        drawn_texts = {}
+        frame:paintTo(make_bb(), 0, 0)
+        local label = seen("　軽量モード")
+        assert(label, "light row not drawn")
+        frame:onTap({ pos = { x = label.x + 2,
+            y = label.y + 2 } })
+        scheduled = {}
+    end
+    tap_light_row()
+    check("basic light tap to manual on",
+        frame:_light_setting() == "on"
+        and settings_store.light_mode == "on"
+        and frame:_light_mode() == true)
+    frame.screen_id = "settings"
+    frame.settings_page = 2
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("basic settings light row manual on",
+        seen("ON") ~= nil and seen("自動（現在ON）") == nil)
+    tap_light_row()
+    check("basic light tap to manual off",
+        frame:_light_setting() == "off"
+        and settings_store.light_mode == "off"
+        and frame:_light_mode() == false
+        and frame:_interval() == 20
+        and frame.history.max_points == 240)
+    local off_key = frame:_bg_key()
+    check("basic background key full when off",
+        off_key:sub(-2) ~= "|L", off_key)
+    frame._device_info_cache = nil
+    frame.screen_id = "info"
+    frame.info_page = 1
+    drawn_texts = {}
+    frame:paintTo(make_bb(), 0, 0)
+    check("basic device info manual off",
+        seen("手動OFF") ~= nil)
+    tap_light_row()
+    check("basic light tap back to auto",
+        frame:_light_setting() == "auto"
+        and settings_store.light_mode == "auto"
+        and frame:_light_mode() == true
+        and frame.history.max_points == 120)
+    frame.screen_id = "radar"
 end
 
 -- 閉じるは確認画面を挟み、キャンセルで留まる。
